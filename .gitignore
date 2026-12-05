@@ -1,0 +1,8 @@
+# Local build outputs
+/.gradle/
+/build/
+
+# Local credentials
+.env
+.env.*
+!.env.example
