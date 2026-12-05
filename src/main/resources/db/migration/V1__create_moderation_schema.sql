@@ -1,0 +1,59 @@
+CREATE TABLE report_reason (
+  id          BIGINT       NOT NULL AUTO_INCREMENT,
+  uuid        CHAR(36)     NOT NULL,
+  target_type VARCHAR(30)  NOT NULL,
+  code        VARCHAR(50)  NOT NULL,
+  name        VARCHAR(100) NOT NULL,
+  active      TINYINT(1)   NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_reason_uuid (uuid),
+  UNIQUE KEY uk_reason_code (target_type, code),
+  KEY idx_reason_active (target_type, active)
+) ENGINE=InnoDB COMMENT='신고 사유 코드';
+
+CREATE TABLE report (
+  id                   BIGINT       NOT NULL AUTO_INCREMENT,
+  uuid                 CHAR(36)     NOT NULL,
+  reporter_uuid        CHAR(36)     NOT NULL,
+  reporter_type        VARCHAR(20)  NOT NULL,
+  target_uuid          CHAR(36)     NOT NULL,
+  target_type          VARCHAR(30)  NOT NULL,
+  content              VARCHAR(2000) NOT NULL,
+  status               VARCHAR(20)  NOT NULL,
+  reviewer_admin_uuid  CHAR(36)     NULL,
+  resolution_note      VARCHAR(2000) NULL,
+  created_at           DATETIME     NOT NULL,
+  reviewed_at          DATETIME     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_report_uuid (uuid),
+  KEY idx_report_status_created (status, created_at),
+  KEY idx_report_target (target_type, target_uuid),
+  KEY idx_report_reporter (reporter_uuid, created_at),
+  CONSTRAINT chk_report_reporter CHECK (reporter_type IN ('CAREGIVER', 'VETERINARIAN')),
+  CONSTRAINT chk_report_target CHECK (target_type IN ('CAREGIVER', 'VETERINARIAN', 'POST', 'COMMENT')),
+  CONSTRAINT chk_report_status CHECK (status IN ('RECEIVED', 'IN_PROGRESS', 'COMPLETED'))
+) ENGINE=InnoDB COMMENT='신고. 대상은 type + uuid 이며 FK 없음';
+
+CREATE TABLE report_reason_pick (
+  id               BIGINT NOT NULL AUTO_INCREMENT,
+  report_id        BIGINT NOT NULL,
+  report_reason_id BIGINT NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_report_reason_pick (report_id, report_reason_id),
+  KEY idx_report_reason_pick_reason (report_reason_id),
+  CONSTRAINT fk_pick_report FOREIGN KEY (report_id) REFERENCES report (id),
+  CONSTRAINT fk_pick_reason FOREIGN KEY (report_reason_id) REFERENCES report_reason (id)
+) ENGINE=InnoDB COMMENT='신고-사유 N:M';
+
+CREATE TABLE outbox (
+  id             BIGINT       NOT NULL AUTO_INCREMENT,
+  event_id       CHAR(36)     NOT NULL,
+  event_type     VARCHAR(100) NOT NULL,
+  aggregate_uuid CHAR(36)     NOT NULL,
+  payload        JSON         NOT NULL,
+  occurred_at    DATETIME(6)  NOT NULL,
+  published_at   DATETIME(6)  NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_outbox_event (event_id),
+  KEY idx_outbox_unpublished (published_at, id)
+) ENGINE=InnoDB COMMENT='moderation 트랜잭셔널 아웃박스';
