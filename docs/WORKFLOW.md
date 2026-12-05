@@ -1,0 +1,45 @@
+# 개발 순서와 검증
+
+## PR별 사용자 결과
+
+| 순서 | 범위와 완료 기준 |
+| --- | --- |
+| 1. 문서 정리 | README에서 작업 규칙·개발 순서·신고 정책으로 이동한다. 고정 커밋의 공통 기준, API 초안, 원본 DB 제약, 미정 사항을 대조한다. 네 문서의 링크와 Git 변경 범위·공백을 검사한다. |
+| 2. 로컬 기동과 개발 서버 연동 | 새 클론에서 Gradle Wrapper로 빌드하고 Spring 앱을 기동해 MySQL 연결·Flyway·health·개발용 Swagger를 확인한다. 빈 MySQL과 팀 SQL로 초기화한 격리 DB에서 검증한다. 선택한 JDK·Wrapper 버전과 실제 명령을 README에 기록한다. 같은 PR에서 Eureka 등록과 문서 제공 설정을 구현하고, 배포 후 아래 세 항목을 확인한다. |
+| 3. 게시글 신고 접수와 본인 내역 | 게시글에서 사유를 조회하고 제출한 뒤 내역에서 접수 상태를 확인한다. 실제 신원·Board 작성자 확인, 사유와 본문 경계, 자기 신고, 동시 중복·재시도·롤백, 두 사용자 격리를 검증한다. |
+| 4. 댓글·대댓글·작성자 신고 | 신고 대상을 확장한다. 댓글 작성자와 원글, 회원 신고의 맥락 글·대상 작성자 일치, 동일·다른 맥락의 중복, 삭제 후 내역을 검증한다. 조회 계약은 소유 서비스와 먼저 합의한다. |
+| 5. 운영 검토·조치와 완료 알림 | 운영자가 검토와 조치 결과를 기록하면 신고자가 완료 사실을 확인한다. Board·Media의 숨김 접근 차단, 완료 이벤트 재처리와 수신자별 중복 방지, 운영 정보 비노출을 검증한다. |
+
+알림 서비스와 같이 첫 PR은 문서, 두 번째 PR은 기동에 집중한다. 이후 각 사용자 흐름의 의존성과 수용 기준을 구체화한 뒤 계획 승인을 받는다. [알림 문서 PR](https://github.com/louie-kury/KJM-notification-service/pull/2) · [알림 기동 PR](https://github.com/louie-kury/KJM-notification-service/pull/4)
+
+## 두 번째 PR의 Eureka·Swagger 연동
+
+1. 팀 `deploy-service/docker-compose.yml`의 `moderation-service` 블록에서 이미지 `benefried/moderation:latest`, 네트워크 `louiekury-network`, `MYSQL_*`, `REDIS_*`, `KAFKA_BOOTSTRAP_SERVERS`와 Eureka 변수를 확인한다. Compose는 읽기 전용이다. 이 블록에는 별도의 프로필·호스트 포트 게시가 없으므로 서비스 설정을 기존 실행 환경에 맞춘다.
+2. 신고 앱에 Eureka 클라이언트와 OpenAPI 문서 제공 설정을 구현한다. `spring.application.name=moderation-service`를 사용하고 기존 `EUREKA_SERVER_URL`을 Eureka 서버 주소에, `EUREKA_INSTANCE_HOSTNAME`을 인스턴스 호스트명에 연결한다. 팀 Compose의 기본 환경에서 서비스 내부 `GET /api/docs`가 OpenAPI 문서를 반환하게 한다.
+3. 로컬에서는 빈 DB·팀 SQL 기준 DB의 초기화 결과와 앱 기동, 등록 설정, 내부 HTTP 문서를 확인한다. 팀 배포 절차로 해당 버전이 개발 서버에 반영되면 개발 서버에서 아래 세 결과를 기록한다.
+
+| 배포 후 확인할 곳 | 완료 기준 |
+| --- | --- |
+| 개발 서버 Eureka | `MODERATION-SERVICE` 인스턴스 상태가 `UP`이고 등록 호스트가 `moderation-service`다. |
+| 개발 서버 Gateway | `GET /moderation-service/api/docs`가 HTTP 200이며 응답 본문이 신고 서비스 OpenAPI 문서다. |
+| 팀 공용 Swagger UI | 서비스 목록에서 `moderation-service`를 선택하면 해당 문서가 열린다. |
+
+배포 버전·확인 시각·Eureka 상태와 호스트·HTTP 상태·UI 결과를 함께 기록한다. 배포 대기, 서비스 미등록, 문서 조회 실패 등은 해당 항목에 차단 이유와 함께 남긴다. Gateway의 ServiceApiDocsCatalog는 Eureka에서 조회한 서비스 이름을 소문자로 정규화해 접미사가 `-service`인 항목을 Swagger 목록에 싣는다. 문서 프록시는 해당 서비스의 내부 `/api/docs`를 조회한다. 조사한 Gateway 커밋에서 신고 **업무 API** 라우트는 주석 상태이므로, 실제 신고 호출은 첫 기능 PR에서 담당자와 경로·인증을 확인하고 검증한다. [서비스 문서 목록](https://github.com/louie-kury/gateway/blob/514f1a497011bef926cc7a9d1ade9c3ed96dda12/src/main/java/com/example/gateway/config/ServiceApiDocsCatalog.java) · [Gateway 문서 프록시](https://github.com/louie-kury/gateway/blob/514f1a497011bef926cc7a9d1ade9c3ed96dda12/src/main/java/com/example/gateway/config/ServiceApiDocsProxyController.java) · [업무 라우트 설정](https://github.com/louie-kury/gateway/blob/514f1a497011bef926cc7a9d1ade9c3ed96dda12/src/main/resources/application.yaml#L48)
+
+## 첫 기능의 프론트엔드·백엔드 분담
+
+기동 PR을 진행하는 동안 분담을 논의하고 첫 기능 계획 승인 전에 다음 표를 확정한다. 백엔드는 신원·대상 검증, 저장과 응답을 맡고 프론트엔드는 메뉴·입력·전송·화면 갱신을 맡는 안이다.
+
+| 화면 행동 | 호출 API | 화면 갱신 | 검증 기준 |
+| --- | --- | --- | --- |
+| 로그인 후 글 메뉴에서 신고 열기 | `GET /moderation-service/api/report-reasons?targetType=POST` | 활성 사유와 상세 내용 입력 표시 | 비로그인 안내, 사유 로딩·실패·재조회 |
+| 사유 하나와 상세 내용 제출 | `POST /moderation-service/api/reports` | 201이면 접수 완료, 사유 변경이면 최신 사유 재선택, 응답 유실이면 같은 키로 재시도 | 자기 신고·중복·입력 오류 표시, 응답 유실 후 같은 receipt와 DB 한 건 |
+| 본인 신고 내역 열기 | `GET /moderation-service/api/reports/me` | 새 신고 상태·필터·빈 목록·실패 표시 | 두 계정이 각자의 내역만 조회, 운영 필드 제외, 페이지 순서 및 삭제 표시 |
+
+## 코드 변경과 검증 보고
+
+1. 수정 전에 로드맵 위치, 이번 PR에서 바꿀 파일과 공통 컨벤션 절, 기대 사용자 결과, 대표 요청이 거치는 계층과 완료 테스트를 제시한다. 대표 접수는 인증·웹 VO → 입력 포트·유스케이스 → 대상 확인 포트·도메인 규칙 → MySQL 저장 → 접수 응답 VO로 이어진다.
+2. 이슈 승인 뒤 tester가 정상·경계·실패 테스트에 입력, 기대 결과, 확인할 업무 규칙을 적고 구현 전에 실행한다. 테스트 환경·준비 오류를 해결한 뒤 미구현 또는 기존 결함이 의도한 이유로 실패하는지 본다. 처음부터 통과한 테스트는 실제 기존 동작과 단언을 확인한다.
+3. 구현 뒤 같은 테스트와 영향받는 회귀 검사를 실행한다. 단위 테스트는 도메인·유스케이스·웹 계약을 확인한다. 실제 MySQL에서는 스키마·유일성·동시성·롤백을, 직접 HTTP에서는 상태·필드·권한을 확인한다. 실제 Auth·Gateway·Board·Notification·화면 연동은 상대 서비스 버전과 관측 결과를 기록한다.
+4. 코드·권한·계약 변경은 독립 리뷰, 사용자 흐름은 별도 QA로 확인한다. 발견한 문제를 수정하고 해당 실패 조건을 다시 확인한다. 범위별로 실행 환경·명령·결과·미검증 항목을 남긴다.
+5. 핵심 파일·클래스·메서드 2~4개를 골라 대표 요청에서 맡은 책임, 해당 계층을 선택한 이유, 실패 조건과 확인한 테스트를 연결한다. 게시 승인 후 이슈에 연결한 PR을 올린다.
