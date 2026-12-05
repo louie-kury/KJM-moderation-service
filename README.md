@@ -14,7 +14,13 @@
 
 JDK 17과 Gradle Wrapper 9.9.2를 사용합니다. 빌드에는 Spring Boot 4.1.2, Spring Cloud BOM 2025.1.4, springdoc 3.2.1을 지정했습니다. 실행 JAR는 `build/libs/moderation-service.jar`입니다. [빌드 설정](build.gradle) · [Wrapper 버전과 체크섬](gradle/wrapper/gradle-wrapper.properties)
 
-1. 격리된 MySQL에 빈 `svc_moderation` 데이터베이스를 준비합니다. 처음 실행할 계정에는 이 DB의 Flyway 이력 테이블과 V1의 테이블·키·FK를 만들고 이력을 기록할 권한이 필요합니다. 팀 SQL로 이미 초기화한 복제본은 아래의 기존 DB 절차를 먼저 따릅니다.
+1. 빈 격리 MySQL에서는 아래 SQL로 데이터베이스를 만듭니다. 팀 원본과 같은 문자 집합·정렬 규칙을 지정하면 V1이 만드는 테이블에도 같은 기본값이 적용됩니다.
+
+   ```sql
+   CREATE DATABASE svc_moderation CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+   ```
+
+   앱을 처음 실행할 계정에는 이 DB의 Flyway 이력 테이블과 V1의 테이블·키·FK를 만들고 이력을 기록할 권한이 필요합니다. 이미 팀 SQL로 초기화한 격리 복제본은 [기존 DB 확인 절차](#mysql과-flyway-확인)를 따릅니다.
 2. 현재 셸에 `MYSQL_URL`(DB명까지 포함한 JDBC URL), `MYSQL_USERNAME`, `MYSQL_PASSWORD`를 설정합니다. URL 예시는 `jdbc:mysql://127.0.0.1:3306/svc_moderation`입니다. 비밀번호는 로컬 비밀 관리 도구 등으로 환경에 주입합니다.
 3. 저장소 루트에서 아래 명령을 실행합니다. 로컬 단독 기동에서는 Eureka를 끄고 `local` 프로필로 Swagger UI를 엽니다.
 
