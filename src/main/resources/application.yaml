@@ -7,6 +7,15 @@ spring:
     password: ${MYSQL_PASSWORD}
   flyway:
     baseline-on-migrate: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+# MySQL 오류 원문에는 신고자·게시글 UUID 등 키 값이 포함될 수 있다.
+logging:
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"
 
 moderation:
   board:

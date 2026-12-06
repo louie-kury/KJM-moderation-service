@@ -243,6 +243,36 @@ class ReportHttpIntegrationTest {
     }
 
     @Test
+    void readsLegacyReportIdAndJoinedInactiveReasonAtTheStoredUtcTime() throws Exception {
+        var account = UUID.randomUUID();
+        String reportId = "rp000000-0000-4000-8000-000000000001";
+        String reasonId = "rr000000-0000-4000-8000-000000000001";
+        String targetId = "b0000000-0000-4000-8000-000000000002";
+        db.update("""
+            INSERT INTO report_reason (uuid, target_type, code, name, active)
+            VALUES (?, 'POST', 'LEGACY_SPAM', '스팸', 0)
+            """, reasonId);
+        db.update("""
+            INSERT INTO report (uuid, reporter_uuid, reporter_type, target_uuid, target_type,
+                                content, status, created_at)
+            VALUES (?, ?, 'CAREGIVER', ?, 'POST', '예전 신고', 'RECEIVED', '2026-11-22 16:00:00')
+            """, reportId, account.toString(), targetId);
+        db.update("""
+            INSERT INTO report_reason_pick (report_id, report_reason_id)
+            SELECT r.id, s.id FROM report r JOIN report_reason s ON s.uuid = ? WHERE r.uuid = ?
+            """, reasonId, reportId);
+
+        var page = success(get(ME + "?targetType=POST&status=RECEIVED", account), 200);
+        assertEquals(1, page.<Integer>read("$.data.totalElements"));
+        assertEquals(reportId, page.<String>read("$.data.content[0].reportId"));
+        assertEquals(targetId, page.<String>read("$.data.content[0].targetId"));
+        assertEquals("LEGACY_SPAM", page.<String>read("$.data.content[0].reasonCode"));
+        assertEquals("스팸", page.<String>read("$.data.content[0].reasonName"));
+        assertEquals(Instant.parse("2026-11-22T16:00:00Z"),
+            Instant.parse(page.<String>read("$.data.content[0].receivedAt")));
+    }
+
+    @Test
     void validatesSubmitInputsAndHistoryBounds() throws Exception {
         var a = UUID.randomUUID();
         var postId = UUID.randomUUID();

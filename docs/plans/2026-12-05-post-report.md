@@ -1,6 +1,6 @@
 # 3단계 실행 계획서 — 게시글 신고 접수와 본인 내역
 
-**이슈 #7 · 로컬 구현·검증 완료 · 기능 PR 게시 승인 완료**
+**[이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7) · [기능 PR #8](https://github.com/louie-kury/KJM-moderation-service/pull/8) 게시 · JPA·Querydsl 전환 후 로컬 검증**
 
 로그인한 사용자가 타인의 게시글에서 활성 사유 하나를 선택해 신고하고, 응답을 잃어도 한 번만 접수되며, 본인 내역에서 같은 접수 번호와 `RECEIVED` 상태를 확인한다. 아래 세 API와 검증을 신고 서비스의 기능 PR 하나로 묶는다. 프론트 화면과 다른 팀 서비스의 변경은 담당 저장소에서 합의한다. 댓글·대댓글·게시글 작성자 신고는 4단계, 운영 검토·조치·완료 알림은 5단계다. [로드맵과 프론트 분담](../WORKFLOW.md) · [COM-02 정책](../moderation.md)
 
@@ -57,10 +57,12 @@
 | --- | --- |
 | `report/adapter/in/web/ReportController`, `ReportVoMapper`, `GatewayAuthentication` | 세 경로의 내부 토큰과 `X-Account-Id`를 검사한다. 검증한 계정 UUID로 신고·본인 내역을 처리하고, 신고자 유형은 NULL로 저장한다. |
 | `report/application/port/out/PostAuthorLookup.findAuthor`, `report/adapter/out/http/BoardPostLookup` | 독립 조회 클라이언트가 Board 상세의 게시글 ID와 작성자 UUID를 확인한다. 404면 빈 결과, 통신 오류나 잘못된 응답이면 조회 실패를 반환한다. [앱 설정](../../src/main/resources/application.yaml)의 `moderation.board.base-url` 기본값은 `http://board-service:8080`이며 환경에 맞게 Spring 설정으로 지정할 수 있다. `SubmitReportService.submit`에서 이 결과로 자기 신고와 신규 접수 가능 여부를 판단한다. |
-| `report/adapter/out/mysql/JdbcPostReportStore`, `src/main/resources/db/migration/` | V2~V6의 제약과 JDBC 트랜잭션으로 접수·사유 선택·멱등 결과를 함께 저장한다. |
-| `report/application/service/query/GetMyReportsService`와 `JdbcPostReportQuery` | 신고자 조건을 고정한 데이터·집계 SQL을 한 읽기 트랜잭션에서 실행하고 공개 DTO 필드만 반환한다. 조회 큐 `vet_query.q_report`·outbox는 5단계에서 다룬다. |
+| `report/adapter/out/mysql/JpaPostReportStore`, `entity/`, `repository/` | `ReportRepository.saveAndFlush`로 신고를 저장하고 선택 사유와 멱등 키를 같은 트랜잭션에서 확정한다. 키 예약은 `ReportSubmissionKeyRepository.acquire`가 MySQL 원자적 upsert로 수행한다. 신고 PK·사유 FK·멱등 복합 키는 V1~V6 스키마에 맞춘다. |
+| `report/application/service/query/GetMyReportsService`, `report/adapter/out/mysql/repository/JpaPostReportQuery` | 활성 사유는 `ReportReasonRepository`로 조회한다. Querydsl 목록과 건수는 `ownedPosts` 조건을 공유하고 한 읽기 트랜잭션에서 실행한다. 목록은 사유 조인 후 접수일·공개 신고 ID 내림차순으로 페이징하고 공개 DTO 필드만 반환한다. |
 
-경로는 `src/main/java/com/louiekury/moderation/` 기준이다. 명시적 생성자, VO 매퍼, 포트 DTO, 트랜잭션과 외부 연동 분리, 비밀·본문 로그 제외를 적용한다. 구현에 맞춰 README와 OpenAPI의 상태·필드·오류를 동기화한다. [백엔드 컨벤션](https://github.com/louie-kury/louie-kury-document/blob/592a2422/docs/convension/BACKEND_CODE_CONVENTIONS.md) · [서비스 적용 사례](../../AGENTS.md#구현-방법을-결정하기-전에)
+경로는 `src/main/java/com/louiekury/moderation/` 기준이다. 최초 JDBC 저장·조회 어댑터는 PR #8에서 Spring Data JPA와 Querydsl로 전환했다. Flyway가 고유 키를 관리하고 Hibernate는 `ddl-auto=validate`로 엔티티를 검사한다. [저장 방식 결정](../adr/post-report-persistence.md)
+
+명시적 생성자, VO 매퍼, 포트 DTO, 트랜잭션과 외부 연동 분리, 비밀·본문 로그 제외를 적용한다. 구현에 맞춰 README와 OpenAPI의 상태·필드·오류를 동기화한다. [백엔드 컨벤션](https://github.com/louie-kury/louie-kury-document/blob/592a2422/docs/convension/BACKEND_CODE_CONVENTIONS.md) · [서비스 적용 사례](../../AGENTS.md#구현-방법을-결정하기-전에)
 
 ## 실제 연동·공통 문서 반영 전 확인할 사항
 
@@ -87,6 +89,8 @@
 
 이슈 승인 뒤 tester가 기대 결과를 먼저 작성해 미구현 실패를 확인하고, implementer가 구현한 뒤 같은 검사를 반복한다. JDK 17에서 `.\gradlew.bat clean test bootJar`를 실행하고, [README](../../README.md#mysql과-flyway-확인)의 절차로 격리 DB와 앱을 준비해 실제 HTTP 결과를 기록한다. 독립 코드 리뷰와 블랙박스 QA는 별도 reviewer가 담당한다. 배포 환경이나 외부 기능이 없으면 해당 확인은 차단으로 기록한다. 머지된 [기동 PR #4](https://github.com/louie-kury/KJM-moderation-service/pull/4)에서 통과한 테스트 4개와 JAR 빌드는 이전 단계 증거다. 개발 서버의 Eureka 등록·Gateway 문서 응답·공용 Swagger UI 확인은 열린 [기동 이슈 #3](https://github.com/louie-kury/KJM-moderation-service/issues/3)에서 추적한다.
 
+### PR #8의 JPA·Querydsl 전환 전 검증
+
 **2026-12-06 V2 검증 결과.** JDK 17과 로컬 Docker MySQL 8.4.13에서 V1의 신고자 유형 NULL 저장 거부를 재현했다. V2 적용 후 통합 테스트를 포함한 5건이 모두 통과했고 오류·건너뜀은 0건이었다. `bootJar`도 통과했다. 팀 원본 `01_write.sql`·`03_seed.sql`의 신고 절로 만든 격리 복제본에서 네 테이블의 `SHOW CREATE TABLE` 결과가 V1과 일치했다. 버전 1을 명시적으로 baseline한 뒤 V2가 한 번 적용됐고, 다시 실행했을 때 적용 건수는 0이었다. Flyway `validate`가 성공했고 사유 2건·신고 1건·사유 선택 1건의 모든 값과 빈 outbox가 유지됐다. 리뷰 후 테스트의 마이그레이션 목표 버전만 2로 고정하고 해당 MySQL 통합 테스트 1건을 다시 실행해 통과했다.
 
 **2026-12-06 Board 조회 클라이언트 검증 결과.** 루프백 주소에 띄운 HTTP 테스트 서버로 작성자 조회, 404, 서버·연결 오류, 게시글 ID 불일치, 잘못된 응답을 포함한 9건이 통과했다. JDK 17에서 `clean test bootJar`를 실행해 테스트 13건과 JAR 빌드가 통과했다. 이 실행에서는 선택 실행하는 MySQL 테스트 1건을 건너뛰었으며, 앞선 Docker MySQL 검증에서는 통과했다. 리뷰 후 응답 헤더가 3초 읽기 제한을 넘겨 지연되면 404와 구분해 조회 실패로 처리하는 테스트 1건을 추가했고, 단독 재실행에서 통과했다. [Board 조회 테스트](../../src/test/java/com/louiekury/moderation/report/adapter/out/http/BoardPostLookupTest.java)
@@ -99,6 +103,14 @@
 
 JDK 17·로컬 Docker MySQL 8.4.13에서 `.\gradlew.bat test --rerun --tests '*ReportHttpIntegrationTest' --tests '*SubmitReportMySqlIntegrationTest'`로 해당 두 클래스를 다시 실행했다. HTTP 10건과 MySQL 접수 11건, 총 21건이 통과했고 건너뜀은 0건이었다. 독립 코드 리뷰에서 두 지적이 해결됐고 추가 지적은 없었다.
 
+### PR #8의 JPA·Querydsl 전환 후 검증
+
+JDK 17과 전용 Docker MySQL 8.4.13에서 `clean test bootJar`를 실행해 전체 37건과 JAR 빌드가 통과했다. HTTP 11건에는 기존 비UUID 식별자의 내역 조회가 포함됐다. MySQL 신고 접수 11건은 동시 요청·롤백·최초 성공 후 24시간의 만료 경계를 포함했다. Board 조회 10건, V2 마이그레이션 1건, 기동 검사 4건도 통과했다.
+
+독립 HTTP QA에서는 합성 신원과 Board 대역으로 두 동시 제출이 동일한 접수증과 201을 반환하고, 입력 충돌과 중복 신고는 각각 409인 것을 확인했다. A·B 계정은 각자 자기 신고 1건만 조회했다. A의 키만 만료한 뒤에도 B의 재전송은 201이었다. 실제 배포된 Auth·Gateway·Board 및 프론트 화면 연동은 미검증이다.
+
+**로그 수정 후 대상 검증.** 기존 WARN 설정에서 중복 키 경합 시 DB 진단 로그에 식별자가 노출되는 것을 재현하고 해당 로그 카테고리만 비활성화했다. 실제 MySQL 경합 3건과 롤백·재시도 1건이 모두 통과했고 건너뜀은 0건이었다. `bootJar`와 독립 리뷰의 수정 확인도 통과했다.
+
 ## 승인 상태
 
-2026-12-05 사용자가 이 실행 계획을 승인해 기능 이슈 #7을 작성했다. 2026-12-06 사용자가 이슈 #7을 승인했다. 공개 게시글의 신규 접수 경로는 확정했다. 같은 날 사용자가 신고자 UUID 필수·유형 미확인 시 NULL 저장 정책을 승인했다. 기간에 관계없이 같은 계정·게시글은 한 번만 접수하고, 필수 멱등 키로 최초 성공 후 24시간 미만에만 접수증을 재전송하기로 확정했다. 신규 접수의 404 거부, 내역 보존, 확정된 삭제·원인 불명 404·일시 장애의 표시 정책도 확정했다. 삭제 근거를 전달할 경로와 공용·팀 DB 배포, 공통 문서 변경은 별도 합의 사항이다. 세션 제목의 기능 번호는 #7이다. 사용자가 커밋·푸시·dev 대상 기능 PR 게시를 승인했다. GitHub Approve와 최종 머지는 사람이 한다. [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)
+2026-12-05 사용자가 이 실행 계획을 승인해 기능 이슈 #7을 작성했다. 2026-12-06 사용자가 이슈 #7을 승인했다. 공개 게시글의 신규 접수 경로는 확정했다. 같은 날 사용자가 신고자 UUID 필수·유형 미확인 시 NULL 저장 정책을 승인했다. 기간에 관계없이 같은 계정·게시글은 한 번만 접수하고, 필수 멱등 키로 최초 성공 후 24시간 미만에만 접수증을 재전송하기로 확정했다. 신규 접수의 404 거부, 내역 보존, 확정된 삭제·원인 불명 404·일시 장애의 표시 정책도 확정했다. 삭제 근거를 전달할 경로와 공용·팀 DB 배포, 공통 문서 변경은 별도 합의 사항이다. 세션 제목의 기능 번호는 #7이다. 사용자가 게시를 승인했고 `dev` 대상 기능 PR #8을 열었다. 사용자 요청에 따라 같은 PR에서 저장·조회 방식을 JPA·Querydsl로 전환한다. GitHub Approve와 최종 머지는 사람이 한다. [기능 PR #8](https://github.com/louie-kury/KJM-moderation-service/pull/8) · [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)

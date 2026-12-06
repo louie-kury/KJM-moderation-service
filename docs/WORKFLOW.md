@@ -2,7 +2,7 @@
 
 ## PR별 사용자 결과
 
-2026-12-05에 문서 PR #6이 머지되어 3단계 게시글 신고와 4단계 댓글·대댓글·게시글 작성자 신고의 범위가 `dev@ecbae445`에 반영됐다. 같은 날 사용자가 3단계 실행 계획을 승인했다. 2026-12-06 사용자가 기능 이슈 #7을 승인해 `dev@ecbae445`에서 로컬 `feat/7-post-report` 브랜치를 만들었다. 이 브랜치에서 3단계의 세 API를 로컬로 구현했다. 배포·화면 검증과 게시 승인은 남아 있다. [문서 PR #6](https://github.com/louie-kury/KJM-moderation-service/pull/6) · [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)
+2026-12-05에 문서 PR #6이 머지되어 3단계 게시글 신고와 4단계 댓글·대댓글·게시글 작성자 신고의 범위가 `dev@ecbae445`에 반영됐다. 같은 날 사용자가 3단계 실행 계획을 승인했다. 2026-12-06 사용자가 기능 이슈 #7을 승인해 `dev@ecbae445`에서 로컬 `feat/7-post-report` 브랜치를 만들었다. 이 브랜치에서 3단계의 세 API를 로컬로 구현했다. 기능 PR #8을 게시했으며 실제 배포·화면 검증은 남아 있다. [문서 PR #6](https://github.com/louie-kury/KJM-moderation-service/pull/6) · [기능 PR #8](https://github.com/louie-kury/KJM-moderation-service/pull/8) · [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)
 
 | 순서 | 범위와 완료 기준 |
 | --- | --- |

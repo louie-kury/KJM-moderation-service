@@ -1,6 +1,7 @@
 package com.louiekury.moderation.report;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,12 +28,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -43,6 +47,7 @@ import org.springframework.transaction.TransactionExecution;
 import org.springframework.transaction.TransactionExecutionListener;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@ExtendWith(OutputCaptureExtension.class)
 @EnabledIfEnvironmentVariable(named = "MODERATION_TEST_MYSQL_PORT", matches = "[0-9]+")
 class SubmitReportMySqlIntegrationTest {
     private final String schema = "moderation_test_" + UUID.randomUUID().toString().replace("-", "");
@@ -174,7 +179,8 @@ class SubmitReportMySqlIntegrationTest {
 
     @ParameterizedTest
     @CsvSource({"key,상세,REPLAY", "key,변경,IDEMPOTENCY_CONFLICT", "other,상세,REPORT_ALREADY_EXISTS"})
-    void resolvesConcurrentSubmissions(String secondKey, String secondContent, String expected) throws Exception {
+    void resolvesConcurrentSubmissions(String secondKey, String secondContent, String expected, CapturedOutput output)
+        throws Exception {
         var reporter = UUID.randomUUID();
         var post = UUID.randomUUID();
         var author = UUID.randomUUID();
@@ -197,13 +203,16 @@ class SubmitReportMySqlIntegrationTest {
                     () -> "actual codes: " + a.code() + ", " + b.code());
             }
             assertStored(reporter, 1, 1);
+            assertFalse(output.getAll().contains(reporter.toString()), "Reporter UUID appeared in the application log");
+            // MySQL may truncate the second UUID when it formats the composite duplicate key.
+            assertFalse(output.getAll().contains(post.toString().substring(0, 13)), "Post UUID appeared in the application log");
         } finally {
             callers.shutdownNow();
         }
     }
 
     @Test
-    void rollsBackTheReportAndKeyWhenReasonPersistenceFailsAndTheSameKeyCanRetry() {
+    void rollsBackTheReportAndKeyWhenReasonPersistenceFailsAndTheSameKeyCanRetry(CapturedOutput output) {
         var reporter = UUID.randomUUID();
         var post = publicPost();
         db.execute("""
@@ -218,6 +227,7 @@ class SubmitReportMySqlIntegrationTest {
         }
         submit(reporter, post, "retry");
         assertStored(reporter, 1, 1);
+        assertFalse(output.getAll().contains("fixture failure"), "Raw database failure appeared in the application log");
     }
 
     @Test

@@ -22,6 +22,14 @@
 
 Gateway 외부 경로는 위 경로 앞에 `/moderation-service`를 붙입니다. 신고 앱은 Gateway가 전달한 `X-Account-Id`와 `X-Internal-Token`을 세 경로 모두에서 검증합니다. `MODERATION_INTERNAL_TOKEN_SECRET`에는 해당 서비스용 Gateway 원문 키(UTF-8 32바이트 이상)를 비밀 관리 경로로 공급합니다. 키를 설정하지 않으면 신고 API는 503, 설정된 상태에서 신원 증명이 누락되거나 잘못되면 401을 반환합니다. Board 주소는 Spring 설정 `moderation.board.base-url`이며 기본값은 `http://board-service:8080`입니다. [조회·오류 계약](docs/moderation.md)
 
+## 저장·조회와 Board 응답
+
+팀 규칙에 따라 기본 저장·조회는 Spring Data JPA를 사용합니다. 엔티티에는 실제 테이블의 키와 관계를 매핑합니다. 내 신고 목록은 Querydsl로 신고·선택 사유를 조인하고 상태로 필터링합니다. 접수일 내림차순, 같은 시각이면 신고 UUID 내림차순으로 페이지를 나눕니다. 목록과 전체 건수가 같은 신고자·필터 조건을 사용하고, 잘못된 필드명이나 타입은 컴파일할 때 확인할 수 있습니다.
+
+Flyway가 DB 스키마와 중복 방지용 고유 키를 관리하고 Hibernate는 매핑을 검증합니다. 테스트는 독립 SQL로 행·정렬·전체 건수를 조회해 API 결과와 비교합니다. [저장 방식 결정](docs/adr/post-report-persistence.md)
+
+Board 응답에서 읽는 값은 요청한 게시글 ID와 작성자 ID입니다. 응답·게시글·작성자 DTO 각각에 `@JsonIgnoreProperties(ignoreUnknown = true)`를 적용해 Board가 다른 필드를 추가해도 읽을 수 있습니다. 게시글 ID가 요청 UUID와 다르거나 필수 작성자 UUID가 없거나 잘못되면 조회 실패로 처리합니다. [Board 응답 매핑](src/main/java/com/louiekury/moderation/report/adapter/out/http/BoardPostLookup.java)
+
 ## 새 클론에서 빌드하고 실행하기
 
 JDK 17과 Gradle Wrapper 9.9.2를 사용합니다. 빌드에는 Spring Boot 4.1.2, Spring Cloud BOM 2025.1.4, springdoc 3.2.1을 지정했습니다. 실행 JAR는 `build/libs/moderation-service.jar`입니다. [빌드 설정](build.gradle) · [Wrapper 버전과 체크섬](gradle/wrapper/gradle-wrapper.properties)
