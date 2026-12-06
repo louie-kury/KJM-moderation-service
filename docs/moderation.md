@@ -16,7 +16,7 @@
 | API | 입력과 성공 결과 | 주요 실패 |
 | --- | --- | --- |
 | `GET /api/report-reasons` | `targetType=POST` 필수. POST 활성 사유 코드·이름을 200으로 반환한다. | 400 `INVALID_TARGET_TYPE` |
-| `POST /api/reports` | `Idempotency-Key`와 `targetType=POST`, 게시글 UUID인 `targetId`, `reasonCode`, `content`를 받는다. `contextPostId`는 생략 또는 null이다. 201 응답에는 `reportId`, `receivedAt`을 담는다. | 400 `INVALID_REPORT_REASON`·`SELF_REPORT_NOT_ALLOWED`, 404 `NOT_FOUND`, 409 `REPORT_ALREADY_EXISTS`·`IDEMPOTENCY_CONFLICT`, Board 장애는 503 |
+| `POST /api/reports` | `Content-Type: application/json`, `Idempotency-Key`와 `targetType=POST`, 게시글 UUID인 `targetId`, `reasonCode`, `content`를 받는다. `contextPostId`는 생략 또는 null이다. 201 응답에는 `reportId`, `receivedAt`을 담는다. | 400 `INVALID_REPORT_REASON`·`SELF_REPORT_NOT_ALLOWED`, 404 `NOT_FOUND`, 409 `REPORT_ALREADY_EXISTS`·`IDEMPOTENCY_CONFLICT`, 본문이 있는데 Content-Type이 없거나 미지원이면 415 `VALIDATION_ERROR` (`{code,message}`), Board 장애는 503 |
 | `GET /api/reports/me` | 본인의 이력 페이지를 200으로 반환한다. 기본 10개·최대 50개이며 상태와 `targetType=POST` 필터를 함께 쓸 수 있다. | 잘못된 필터는 400 `VALIDATION_ERROR` |
 
 - 신고 상태는 API 응답·목록 필터와 DB에서 접수 `RECEIVED`, 검토 중 `IN_PROGRESS`, 처리 완료 `COMPLETED`를 사용한다. 예를 들어 `GET /api/reports/me?status=IN_PROGRESS`는 검토 중인 신고를 조회한다. [본인 신고 내역 요청·응답 예시](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/community.md#L577-L614) · [공통 문서 PR #52](https://github.com/louie-kury/louie-kury-document/pull/52)

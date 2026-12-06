@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.TransactionException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -17,6 +18,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice(assignableTypes = ReportController.class)
 class ReportErrorHandler {
+    static final String JSON_CONTENT_TYPE_MESSAGE = "신고 요청은 Content-Type: application/json으로 보내 주세요.";
+
     @Schema(name = "ReportError", requiredProperties = {"code", "message"})
     record ErrorBody(String code, String message) {}
 
@@ -41,6 +44,12 @@ class ReportErrorHandler {
             MethodArgumentTypeMismatchException.class})
     ResponseEntity<ErrorBody> invalidRequest() {
         return ResponseEntity.badRequest().body(new ErrorBody("VALIDATION_ERROR", "요청 값을 확인해 주세요."));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ErrorBody> unsupportedMediaType(HttpMediaTypeNotSupportedException failure) {
+        return ResponseEntity.status(failure.getStatusCode()).headers(failure.getHeaders())
+                .body(new ErrorBody("VALIDATION_ERROR", JSON_CONTENT_TYPE_MESSAGE));
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})

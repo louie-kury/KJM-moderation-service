@@ -127,6 +127,10 @@ JDK 17과 전용 Docker MySQL 8.4.13에서 `clean test bootJar`를 실행해 전
 
 JDK 17·전용 Docker MySQL 8.4.13에서 첫 수정 후 HTTP 17건과 MySQL 접수 11건 중 27건이 통과했다. 조회 명세에 빠진 `page`·`size` 기본값을 각각 정수 0·10으로 명시한 뒤, 남은 조회 문서 테스트 1건과 `bootJar`가 통과했다. 실제 개발 URL과 공용 Swagger UI는 미검증이다.
 
+**POST 415 오류 계약.** `f8f182e`에서 합성 신원과 격리 Docker MySQL 8.4.13을 사용해 재현했다. 본문을 `text/plain`으로 보내거나 Content-Type을 생략한 두 요청은 415였지만 응답에 `code`가 없었고, 생성 OpenAPI에도 POST 415가 없어 3건이 실패했다. 같은 `{}`를 `application/json`으로 보내 필수 필드가 누락된 경우의 기존 400 검사는 통과했다. 수정 범위는 415를 기존 `{code,message}` 형식의 `VALIDATION_ERROR`로 반환하고 POST 명세에 문서화하는 것이다.
+
+수정 후 JDK 17·격리 Docker MySQL 8.4.13에서 `.\gradlew.bat test --tests '*ReportHttpIntegrationTest' bootJar`를 실행해 HTTP 20건이 모두 통과했고 실패·오류·건너뜀은 0건이었다. JAR 빌드도 통과했다. 415 응답의 `Accept` 헤더가 `application/json`을 안내하고 JSON의 `code`·한국어 `message`가 생성 OpenAPI 예제와 일치했다. 독립 코드 리뷰에서 추가 지적은 없었다. 팀 배포 환경과 개발 서버 Gateway는 미검증이다.
+
 ## 승인 상태
 
 2026-12-05 사용자가 이 실행 계획을 승인해 기능 이슈 #7을 작성했다. 2026-12-06 사용자가 이슈 #7을 승인했다. 공개 게시글의 신규 접수 경로는 확정했다. 같은 날 사용자가 신고자 UUID 필수·유형 미확인 시 NULL 저장 정책을 승인했다. 기간에 관계없이 같은 계정·게시글은 한 번만 접수하고, 필수 멱등 키로 최초 성공 후 24시간 미만에만 접수증을 재전송하기로 확정했다. 신규 접수의 404 거부, 내역 보존, 확정된 삭제·원인 불명 404·일시 장애의 표시 정책도 확정했다. 삭제 근거를 전달할 경로와 공용·팀 DB 배포, 공통 문서 변경은 별도 합의 사항이다. 세션 제목의 기능 번호는 #7이다. 사용자가 게시를 승인했고 `dev` 대상 기능 PR #8을 열었다. 사용자 요청에 따라 같은 PR에서 저장·조회 방식을 JPA·Querydsl로 전환한다. GitHub Approve와 최종 머지는 사람이 한다. [기능 PR #8](https://github.com/louie-kury/KJM-moderation-service/pull/8) · [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)

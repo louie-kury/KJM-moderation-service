@@ -102,6 +102,10 @@ public class ReportController {
                             @ExampleObject(name = "이미 신고한 글", value = "{\"code\":\"REPORT_ALREADY_EXISTS\",\"message\":\"이미 신고한 게시글입니다.\"}"),
                             @ExampleObject(name = "키 충돌", value = "{\"code\":\"IDEMPOTENCY_CONFLICT\",\"message\":\"같은 요청 키가 다른 신고에 사용됐습니다.\"}")
                             })),
+            @ApiResponse(responseCode = "415", description = "요청 본문의 Content-Type 누락 또는 미지원 형식(VALIDATION_ERROR).",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = ReportErrorHandler.ErrorBody.class),
+                            examples = @ExampleObject(name = "지원하지 않는 형식", value = "{\"code\":\"VALIDATION_ERROR\",\"message\":\""
+                                    + ReportErrorHandler.JSON_CONTENT_TYPE_MESSAGE + "\"}"))),
             @ApiResponse(responseCode = "503", description = "신고 서비스의 인증·DB·Board 조회 장애는 SERVICE_UNAVAILABLE. Gateway의 검증 의존성 장애 응답에는 본문이 없습니다.",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = ReportErrorHandler.ErrorBody.class),
                             examples = {

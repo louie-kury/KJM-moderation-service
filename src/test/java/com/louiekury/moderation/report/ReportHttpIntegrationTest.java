@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -51,6 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
 class ReportHttpIntegrationTest {
 
     private static final String FIXTURE_KEY = "0123456789abcdef0123456789abcdef";
+    private static final String JSON_CONTENT_TYPE_MESSAGE = "신고 요청은 Content-Type: application/json으로 보내 주세요.";
     private static final String REASONS = "/api/report-reasons?targetType=POST";
     private static final String REPORTS = "/api/reports";
     private static final String ME = "/api/reports/me";
@@ -165,6 +167,7 @@ class ReportHttpIntegrationTest {
                 errors.put("400", Set.of("VALIDATION_ERROR", "INVALID_REPORT_REASON", "SELF_REPORT_NOT_ALLOWED"));
                 errors.put("404", Set.of("NOT_FOUND"));
                 errors.put("409", Set.of("REPORT_ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT"));
+                errors.put("415", Set.of("VALIDATION_ERROR"));
             } else if (path.equals("/api/report-reasons")) {
                 errors.put("400", Set.of("VALIDATION_ERROR", "INVALID_TARGET_TYPE"));
             }
@@ -188,11 +191,12 @@ class ReportHttpIntegrationTest {
                 assertEquals("string", props.at("/code/type").asString(""), label);
                 assertEquals("string", props.at("/message/type").asString(""), label);
                 var codes = new HashSet<String>();
+                String expectedMessage = entry.getKey().equals("415") ? JSON_CONTENT_TYPE_MESSAGE : null;
                 if (json.has("example")) {
-                    codes.add(errorExampleCode(json.get("example"), label));
+                    codes.add(errorExampleCode(json.get("example"), label, expectedMessage));
                 }
                 for (var example : json.path("examples")) {
-                    codes.add(errorExampleCode(resolve(docs, example).path("value"), label));
+                    codes.add(errorExampleCode(resolve(docs, example).path("value"), label, expectedMessage));
                 }
                 assertEquals(entry.getValue(), codes, label);
             }
@@ -263,9 +267,12 @@ class ReportHttpIntegrationTest {
         return item.has("$ref") ? docs.at(item.get("$ref").asString().substring(1)) : item;
     }
 
-    private static String errorExampleCode(JsonNode value, String label) {
+    private static String errorExampleCode(JsonNode value, String label, String expectedMessage) {
         assertEquals(2, value.size(), label);
         assertFalse(value.path("message").asString("").isBlank(), label);
+        if (expectedMessage != null) {
+            assertEquals(expectedMessage, value.path("message").asString(), label);
+        }
         return value.path("code").asString("");
     }
 
@@ -273,6 +280,28 @@ class ReportHttpIntegrationTest {
     void requiresIdentityToReadActiveReasons() throws Exception {
         var request = HttpRequest.newBuilder(base.resolve("/api/report-reasons?targetType=POST")).GET().build();
         assertEquals(401, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"text/plain,415", ",415", "application/json,400"})
+    void distinguishesUnsupportedContentTypeFromInvalidJsonFields(String contentType, int status) throws Exception {
+        var account = UUID.randomUUID();
+        var request = HttpRequest.newBuilder(base.resolve(REPORTS))
+            .header("X-Account-Id", account.toString())
+            .header("X-Internal-Token", token(account, "moderation-service"))
+            .header("Idempotency-Key", "media-type")
+            .POST(HttpRequest.BodyPublishers.ofString("{}"));
+        if (contentType != null) {
+            request.header("Content-Type", contentType);
+        }
+        var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertError(response, status, "VALIDATION_ERROR");
+        if (status == 415) {
+            assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+            Map<String, Object> error = JsonPath.parse(response.body()).read("$");
+            assertEquals(Map.of("code", "VALIDATION_ERROR", "message", JSON_CONTENT_TYPE_MESSAGE), error);
+            assertTrue(response.headers().allValues("Accept").stream().anyMatch(value -> value.contains("application/json")));
+        }
     }
 
     @Test
