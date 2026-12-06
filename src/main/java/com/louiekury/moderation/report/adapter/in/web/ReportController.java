@@ -69,7 +69,8 @@ public class ReportController {
                             @ExampleObject(name = "DB 연결", value = "{\"code\":\"SERVICE_UNAVAILABLE\",\"message\":\"잠시 후 다시 시도해 주세요.\"}")
                             }))
     })
-    public Data<List<ReadPostReports.Reason>> reasons(@RequestParam String targetType) {
+    public Data<List<ReadPostReports.Reason>> reasons(
+            @Parameter(schema = @Schema(allowableValues = "POST")) @RequestParam String targetType) {
         if (!"POST".equals(targetType)) {
             throw new ReportWebException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_TYPE", "게시글 신고 사유만 조회할 수 있습니다.");
         }
@@ -138,16 +139,27 @@ public class ReportController {
     })
     public Data<ReadPostReports.Page> history(
             @Parameter(hidden = true) @RequestAttribute(GatewayAuthentication.VERIFIED_ACCOUNT) UUID account,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) String status, @RequestParam(required = false) String targetType) {
+            @Parameter(schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
+            @RequestParam(defaultValue = "0") int page,
+            @Parameter(schema = @Schema(type = "integer", minimum = "1", maximum = "50", defaultValue = "10"))
+            @RequestParam(defaultValue = "10") int size,
+            @Parameter(schema = @Schema(allowableValues = {"RECEIVED", "IN_PROGRESS", "COMPLETED"}))
+            @RequestParam(required = false) String status,
+            @Parameter(schema = @Schema(allowableValues = "POST")) @RequestParam(required = false) String targetType) {
         return new Data<>(queries.history(account, page, size, status, targetType));
     }
 
     public record Data<T>(T data) {}
+    @Schema(requiredProperties = {"targetType", "targetId", "reasonCode", "content"})
     public record ReportWrite(
+            @Schema(allowableValues = "POST")
             @JsonDeserialize(using = JsonStringDeserializer.class) String targetType,
+            @Schema(format = "uuid", description = "신고할 게시글의 UUID")
             @JsonDeserialize(using = JsonStringDeserializer.class) String targetId,
+            @Schema(description = "활성 신고 사유 조회 API에서 반환한 reasonCode 중 하나")
             @JsonDeserialize(using = JsonStringDeserializer.class) String reasonCode,
+            @Schema(minLength = 1, maxLength = 2000, description = "유니코드 코드 포인트 기준 1~2,000자. 공백만 있는 내용은 제출할 수 없습니다.")
             @JsonDeserialize(using = JsonStringDeserializer.class) String content,
+            @Schema(type = "null", types = "null", description = "게시글 신고에서는 생략하거나 null을 보냅니다.")
             @JsonDeserialize(using = JsonStringDeserializer.class) String contextPostId) {}
 }

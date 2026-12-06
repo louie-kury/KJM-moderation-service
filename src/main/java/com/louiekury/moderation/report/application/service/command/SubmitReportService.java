@@ -27,8 +27,7 @@ public class SubmitReportService implements SubmitPostReport {
 
     @Override
     public ReportReceipt submit(UUID reporter, UUID postId, String reasonCode, String content, String key) {
-        if (reporter == null || postId == null || !isValidText(key) || !isValidText(content)
-            || content.codePointCount(0, content.length()) > 2000) {
+        if (reporter == null || postId == null || !isValidText(key) || !isValidContent(content)) {
             throw new ReportException(Failure.VALIDATION_ERROR);
         }
         if (!isValidText(reasonCode)) {
@@ -64,6 +63,12 @@ public class SubmitReportService implements SubmitPostReport {
         if (reporter.equals(author.get())) {
             throw new ReportException(Failure.SELF_REPORT_NOT_ALLOWED);
         }
+    }
+
+    private static boolean isValidContent(String content) {
+        // Java의 공백 판별에서 빠지는 NEL(U+0085)은 본문 유효성 검사에서만 공백으로 취급한다.
+        return content != null && content.codePointCount(0, content.length()) <= 2000
+            && isValidText(content.replace('\u0085', ' '));
     }
 
     private static boolean isValidText(String value) {

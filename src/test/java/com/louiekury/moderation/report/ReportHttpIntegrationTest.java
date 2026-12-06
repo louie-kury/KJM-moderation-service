@@ -199,6 +199,60 @@ class ReportHttpIntegrationTest {
         }
     }
 
+    @Test
+    void publishesPostOnlySubmissionBodyAndContentLimits() throws Exception {
+        var docs = openApiDocument();
+        var body = resolve(docs, docs.path("paths").path(REPORTS).at("/post/requestBody"));
+        var schema = resolve(docs, body.at("/content/application~1json/schema"));
+        assertEquals(Set.of("targetType", "targetId", "reasonCode", "content"), strings(schema.path("required")));
+        var fields = schema.path("properties");
+        assertEquals(Set.of("POST"), strings(fields.at("/targetType/enum")));
+        assertEquals("uuid", fields.at("/targetId/format").asString(""));
+        assertEquals(1, fields.at("/content/minLength").asInt(-1));
+        assertEquals(2000, fields.at("/content/maxLength").asInt(-1));
+        assertTrue(fields.at("/content/description").asString("").contains("공백"));
+        var contextType = fields.at("/contextPostId/type");
+        assertEquals(Set.of("null"), contextType.isArray() ? strings(contextType) : Set.of(contextType.asString("")));
+    }
+
+    @Test
+    void publishesOptionalHistoryFiltersAndRequiredReasonTarget() throws Exception {
+        var docs = openApiDocument();
+        var history = queryParameters(docs, ME);
+        assertEquals(Set.of("page", "size", "status", "targetType"), history.keySet());
+        assertTrue(history.values().stream().noneMatch(p -> p.path("required").asBoolean(false)));
+        var page = history.get("page").path("schema");
+        var size = history.get("size").path("schema");
+        assertEquals(0, page.path("minimum").asInt(-1));
+        assertEquals(0, page.path("default").asInt(-1));
+        assertEquals(1, size.path("minimum").asInt(-1));
+        assertEquals(50, size.path("maximum").asInt(-1));
+        assertEquals(10, size.path("default").asInt(-1));
+        assertEquals(Set.of("RECEIVED", "IN_PROGRESS", "COMPLETED"), strings(history.get("status").at("/schema/enum")));
+        assertEquals(Set.of("POST"), strings(history.get("targetType").at("/schema/enum")));
+        var reasons = queryParameters(docs, "/api/report-reasons");
+        assertEquals(Set.of("targetType"), reasons.keySet());
+        assertTrue(reasons.get("targetType").path("required").asBoolean(false));
+        assertEquals(Set.of("POST"), strings(reasons.get("targetType").at("/schema/enum")));
+    }
+
+    private static Map<String, JsonNode> queryParameters(JsonNode docs, String path) {
+        var result = new HashMap<String, JsonNode>();
+        for (var parameter : docs.path("paths").path(path).at("/get/parameters")) {
+            var value = resolve(docs, parameter);
+            if ("query".equals(value.path("in").asString(""))) {
+                result.put(value.path("name").asString(), value);
+            }
+        }
+        return result;
+    }
+
+    private static Set<String> strings(JsonNode values) {
+        var result = new HashSet<String>();
+        values.forEach(v -> result.add(v.asString()));
+        return result;
+    }
+
     private JsonNode openApiDocument() throws Exception {
         var response = call("/api/docs", null, null, null, null);
         assertEquals(200, response.statusCode());
@@ -408,6 +462,28 @@ class ReportHttpIntegrationTest {
         assertError(get(ME + "?size=51", a), 400, "VALIDATION_ERROR");
         assertError(get(ME + "?page=-1", a), 400, "VALIDATION_ERROR");
         assertError(get(ME + "?status=BOGUS", a), 400, "VALIDATION_ERROR");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u0085", " \u00a0\u0085\u2003 "})
+    void rejectsBlankContentContainingNextLineWithoutWriting(String blank) throws Exception {
+        var account = UUID.randomUUID();
+        var postId = UUID.randomUUID();
+        String key = "unicode-content";
+        var before = storedRowCounts();
+        assertError(post(account, key, body(postId, blank)), 400, "VALIDATION_ERROR");
+        assertEquals(before, storedRowCounts());
+        String content = blank + "신고 내용" + blank;
+        success(post(account, key, body(postId, content)), 201);
+        assertEquals(content, success(get(ME, account), 200).<String>read("$.data.content[0].content"));
+    }
+
+    private Map<String, Object> storedRowCounts() {
+        return db.queryForMap("""
+            SELECT (SELECT COUNT(*) FROM report) AS reports,
+                   (SELECT COUNT(*) FROM report_reason_pick) AS picks,
+                   (SELECT COUNT(*) FROM report_submission_key) AS submission_keys
+            """);
     }
 
     @ParameterizedTest

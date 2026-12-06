@@ -123,6 +123,10 @@ JDK 17과 전용 Docker MySQL 8.4.13에서 `clean test bootJar`를 실행해 전
 
 최종 수정 후 JDK 17·전용 Docker MySQL 8.4.13에서 `.\gradlew.bat test --tests '*ReportHttpIntegrationTest' bootJar`를 실행해 HTTP 테스트 13건과 JAR 빌드가 통과했다(건너뜀 0건). 생성 JSON에서 세 경로의 HTTP Bearer JWT 보안, 내부 헤더 비노출, POST 전용 필수 문자열 키, GET 200·POST 201의 `data` 구조를 확인했다. 경로별 400·401·500·503 및 POST 404·409의 오류 스키마·예시와 실제 신고 API 응답을 검증했다. 독립 QA도 최종 JAR(`77F4F517`)의 생성 문서에서 `Idempotency-Key`의 이름, 헤더 위치, 필수 여부, 문자열 타입을 확인했다. 개발 서버의 실제 Gateway·Auth·Board·공용 Swagger UI 연동은 미검증이다.
 
+**요청 명세와 공백 본문 검증.** `28a58a0`에서 새 테스트 4건이 실패했다. 생성 JSON에는 POST 본문·GET 조회 조건이 충분히 명시되지 않았고, NEL(`U+0085`) 단독 또는 다른 공백과 섞인 본문이 각각 201로 접수됐다. 수정 후 신고 본문은 `targetType=POST`, UUID인 `targetId`, `reasonCode`, 1~2,000자의 `content`가 필수이며 `contextPostId`는 생략하거나 null만 허용한다고 명시한다. 사유 조회의 필수 POST 유형과 내역의 선택 필터·페이지 범위를 표시한다. NEL을 포함해 공백뿐인 본문은 400이고 신고·사유 선택·멱등 키는 증가하지 않는다. 유효한 내용 양쪽에 같은 공백이 있으면 내역에 원문이 보존된다.
+
+JDK 17·전용 Docker MySQL 8.4.13에서 첫 수정 후 HTTP 17건과 MySQL 접수 11건 중 27건이 통과했다. 조회 명세에 빠진 `page`·`size` 기본값을 각각 정수 0·10으로 명시한 뒤, 남은 조회 문서 테스트 1건과 `bootJar`가 통과했다. 실제 개발 URL과 공용 Swagger UI는 미검증이다.
+
 ## 승인 상태
 
 2026-12-05 사용자가 이 실행 계획을 승인해 기능 이슈 #7을 작성했다. 2026-12-06 사용자가 이슈 #7을 승인했다. 공개 게시글의 신규 접수 경로는 확정했다. 같은 날 사용자가 신고자 UUID 필수·유형 미확인 시 NULL 저장 정책을 승인했다. 기간에 관계없이 같은 계정·게시글은 한 번만 접수하고, 필수 멱등 키로 최초 성공 후 24시간 미만에만 접수증을 재전송하기로 확정했다. 신규 접수의 404 거부, 내역 보존, 확정된 삭제·원인 불명 404·일시 장애의 표시 정책도 확정했다. 삭제 근거를 전달할 경로와 공용·팀 DB 배포, 공통 문서 변경은 별도 합의 사항이다. 세션 제목의 기능 번호는 #7이다. 사용자가 게시를 승인했고 `dev` 대상 기능 PR #8을 열었다. 사용자 요청에 따라 같은 PR에서 저장·조회 방식을 JPA·Querydsl로 전환한다. GitHub Approve와 최종 머지는 사람이 한다. [기능 PR #8](https://github.com/louie-kury/KJM-moderation-service/pull/8) · [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)
