@@ -2,13 +2,25 @@
 
 커뮤니티의 게시글·댓글·게시글 작성자에 대한 신고를 접수하고, 신고자가 자신의 처리 상태를 확인할 수 있도록 하는 서비스입니다. 실행 서비스 ID는 `moderation-service`입니다.
 
-현재 구현 범위는 MySQL·Flyway 기동, health, Eureka 등록과 OpenAPI 문서 제공입니다. 게시글 신고 접수와 본인 내역은 다음 개발 단계입니다. [기동 이슈 #3](https://github.com/louie-kury/KJM-moderation-service/issues/3)
+로컬 구현은 게시글 신고 사유 조회, 신고 접수, 본인 내역 조회를 제공합니다. 댓글·대댓글·게시글 작성자 신고와 운영 처리는 후속 단계입니다. [기능 이슈 #7](https://github.com/louie-kury/KJM-moderation-service/issues/7)
 
 | 문서 | 확인할 내용 |
 | --- | --- |
 | [작업 규칙](AGENTS.md) | 승인 순서, 공통 기준, 참고할 서비스 코드와 인계 경로 |
 | [개발 순서와 검증](docs/WORKFLOW.md) | PR별 사용자 결과, 개발 서버의 Eureka·공용 Swagger 확인, FE·BE 분담 및 테스트 방법 |
 | [COM-02 신고 정책과 데이터](docs/moderation.md) | 신고 대상·사유·중복·공개 범위, API 초안, 원본 ERD와 보완할 제약 |
+
+## 게시글 신고 API
+
+| 메서드·서비스 경로 | 동작 |
+| --- | --- |
+| `GET /api/report-reasons?targetType=POST` | 활성 게시글 사유 코드와 이름을 반환합니다. |
+| `POST /api/reports` | `Idempotency-Key`와 JSON의 `targetType=POST`, 게시글 UUID인 `targetId`, `reasonCode`, `content`가 필요합니다. 성공은 201이며 `data.reportId`와 UTC `data.receivedAt`을 반환합니다. |
+| `GET /api/reports/me?page=0&size=10` | 인증된 계정의 목록·전체 건수만 반환합니다. 상태와 `targetType=POST`로 필터링할 수 있습니다. |
+
+응답을 잃으면 같은 키·입력으로 재전송합니다. 최초 접수 시각부터 24시간 미만에만 기존 접수증을 반환합니다. 정확한 만료 시각부터는 본인 내역에서 확인하며, 같은 계정의 같은 글은 키를 바꿔도 409입니다.
+
+Gateway 외부 경로는 위 경로 앞에 `/moderation-service`를 붙입니다. 신고 앱은 Gateway가 전달한 `X-Account-Id`와 `X-Internal-Token`을 세 경로 모두에서 검증합니다. `MODERATION_INTERNAL_TOKEN_SECRET`에는 해당 서비스용 Gateway 원문 키(UTF-8 32바이트 이상)를 비밀 관리 경로로 공급합니다. 키를 설정하지 않으면 신고 API는 503, 설정된 상태에서 신원 증명이 누락되거나 잘못되면 401을 반환합니다. Board 주소는 Spring 설정 `moderation.board.base-url`이며 기본값은 `http://board-service:8080`입니다. [조회·오류 계약](docs/moderation.md)
 
 ## 새 클론에서 빌드하고 실행하기
 
@@ -20,7 +32,7 @@ JDK 17과 Gradle Wrapper 9.9.2를 사용합니다. 빌드에는 Spring Boot 4.1.
    CREATE DATABASE svc_moderation CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
    ```
 
-   앱을 처음 실행할 계정에는 이 DB의 Flyway 이력 테이블과 V1의 테이블·키·FK를 만들고 이력을 기록할 권한이 필요합니다. 이미 팀 SQL로 초기화한 격리 복제본은 [기존 DB 확인 절차](#mysql과-flyway-확인)를 따릅니다.
+   앱을 처음 실행할 계정에는 이 DB의 Flyway 이력 테이블과 V1의 테이블·키·FK를 만들고 이력을 기록할 권한, V2~V6의 테이블 변경·생성, 임시 테이블 생성, 시드 삽입 권한이 필요합니다. 이미 팀 SQL로 초기화한 격리 복제본은 [기존 DB 확인 절차](#mysql과-flyway-확인)를 따릅니다.
 2. 현재 셸에 `MYSQL_URL`(DB명까지 포함한 JDBC URL), `MYSQL_USERNAME`, `MYSQL_PASSWORD`를 설정합니다. URL 예시는 `jdbc:mysql://127.0.0.1:3306/svc_moderation`입니다. 비밀번호는 로컬 비밀 관리 도구 등으로 환경에 주입합니다.
 3. 저장소 루트에서 아래 명령을 실행합니다. 로컬 단독 기동에서는 Eureka를 끄고 `local` 프로필로 Swagger UI를 엽니다.
 
@@ -42,7 +54,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 ```
 
-다른 터미널에서 `GET http://localhost:8080/actuator/health`가 HTTP 200과 `status=UP`을 반환하는지 확인합니다. `GET http://localhost:8080/api/docs`에서 `openapi`와 `info.title=Moderation Service API`를 확인하고 브라우저에서 `http://localhost:8080/swagger-ui/index.html`을 엽니다. HTTP 포트를 변경할 때는 `SERVER_PORT`와 확인 URL을 함께 바꿉니다. Gradle 테스트는 설정 매핑과 연결 실패 등을 검사하며 실제 MySQL에 대한 성공 검증은 별도로 실행합니다. [앱 설정](src/main/resources/application.yaml) · [OpenAPI 제목 설정](src/main/java/com/louiekury/moderation/config/OpenApiConfiguration.java)
+다른 터미널에서 `GET http://localhost:8080/actuator/health`가 HTTP 200과 `status=UP`을 반환하는지 확인합니다. `GET http://localhost:8080/api/docs`에서 `openapi`와 `info.title=Moderation Service API`를 확인하고 브라우저에서 `http://localhost:8080/swagger-ui/index.html`을 엽니다. HTTP 포트를 변경할 때는 `SERVER_PORT`와 확인 URL을 함께 바꿉니다. 실제 MySQL을 포함한 검증은 아래 테스트용 Docker 절차를 따릅니다. [앱 설정](src/main/resources/application.yaml) · [OpenAPI 제목 설정](src/main/java/com/louiekury/moderation/config/OpenApiConfiguration.java)
 
 | 프로필 | 내부 OpenAPI JSON | 서비스 자체 Swagger UI |
 | --- | --- | --- |
@@ -52,9 +64,9 @@ EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 
 ## MySQL과 Flyway 확인
 
-**빈 DB.** 앱이 V1을 실행합니다. `SELECT version, type, success FROM flyway_schema_history ORDER BY installed_rank;`의 결과에서 버전 1의 SQL 마이그레이션 성공을 확인합니다. `report_reason`, `report`, `report_reason_pick`, `outbox`가 생성됐는지 확인하고, 같은 DB에서 앱을 재기동해 이력 건수가 그대로인지 확인합니다. V1은 테이블과 제약만 생성합니다. [V1 스키마](src/main/resources/db/migration/V1__create_moderation_schema.sql)
+**빈 DB.** 앱이 V1~V6을 순서대로 적용합니다. V1은 기본 스키마, V2는 신고자 유형 NULL 허용, V3·V4는 게시글 중복과 사유 선택 제약, V5는 멱등 결과 저장, V6는 누락된 POST 사유 시드입니다. `SELECT version, type, success FROM flyway_schema_history ORDER BY installed_rank;`로 성공 이력을 확인하고 다시 기동해 추가 적용 건수가 0인지 확인합니다. [마이그레이션 SQL](src/main/resources/db/migration)
 
-**팀 SQL로 초기화한 격리 복제본.** 자동 baseline은 꺼져 있습니다. 기존 이력이 없으면 먼저 연결 대상을 확인하고, 네 테이블 각각의 `SHOW CREATE TABLE` 결과를 빈 DB에 V1 적용 후의 결과와 대조합니다. 열·타입·NULL·기본값, PK·유일 키·일반 인덱스, FK와 CHECK까지 확인합니다. 시드는 팀 원본 `../deploy/mysql/init/03_seed.sql`의 신고 스키마 부분과 대조하고, 비교용 행 수·키를 기록합니다. 테이블·제약이 다르면 차이를 기록하고 중단합니다.
+**팀 SQL로 초기화한 격리 복제본.** 자동 baseline은 꺼져 있습니다. 기존 이력이 없으면 먼저 연결 대상을 확인하고, 네 테이블 각각의 `SHOW CREATE TABLE` 결과를 비교용 빈 DB에 V1까지만 적용한 결과와 대조합니다. 이때 `report.reporter_type`은 `NOT NULL`입니다. 열·타입·NULL·기본값, PK·유일 키·일반 인덱스, FK와 CHECK까지 확인합니다. 시드는 팀 원본 `../deploy/mysql/init/03_seed.sql`의 신고 스키마 부분과 대조하고, 비교용 행 수·키를 기록합니다. 테이블·제약이 다르면 차이를 기록하고 중단합니다.
 
 비교를 통과한 **전용 복제본에만** Flyway CLI의 `baseline`을 한 번 명시적으로 실행합니다. MySQL 지원 CLI를 준비하고 `FLYWAY_URL`·`FLYWAY_USER`·`FLYWAY_PASSWORD`를 복제본의 JDBC URL과 마이그레이션 계정으로 공급합니다. 실행 직전 URL·스키마를 재확인합니다.
 
@@ -62,7 +74,22 @@ EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 flyway -baselineVersion=1 baseline
 ```
 
-앱을 두 차례 기동해 이력의 버전 1이 `BASELINE` 한 건이고 기존 행 수·키·제약이 보존되는지 확인합니다. 이미 이력이 있는 DB는 이력을 먼저 검토합니다. 팀 원본 `../deploy/mysql/init/04_grants.sql`에 기재된 신고 스키마 DML 권한만으로는 이력 테이블을 생성할 수 없습니다. 개발 DB의 기존 이력이나 배포 담당자가 사용할 수 있는 마이그레이션 경로가 확인되지 않으면 그 항목을 차단으로 기록합니다.
+앱을 기동해 V2~V6을 적용합니다. 버전 1의 `BASELINE`과 버전 2~6의 성공한 `SQL` 이력을 확인하고, Flyway `validate`와 재기동으로 재적용 0건을 확인합니다. 기존 신고·선택과 사유 이름·활성 상태를 대조합니다. V3은 사유가 0개 또는 여러 개인 기존 신고가 있으면 중단합니다. 이미 이력이 있는 DB는 이력을 먼저 검토합니다. 팀 `../deploy/mysql/init/04_grants.sql`의 DML 권한만으로는 이 마이그레이션을 실행할 수 없어 개발 DB에 적용할 권한과 경로를 별도로 확인해야 합니다.
+
+**로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 테스트는 고유한 임시 스키마를 생성하고 끝나면 삭제합니다.
+
+```powershell
+$env:MODERATION_TEST_MYSQL_PORT = Read-Host '테스트 전용 MySQL 포트'
+$env:MODERATION_TEST_MYSQL_PASSWORD = Read-Host '테스트 전용 MySQL root 비밀번호' -MaskInput
+.\gradlew.bat clean test bootJar
+```
+
+**Docker MySQL 없이 실행할 때**는 다음 명령을 사용합니다. MySQL 마이그레이션·접수·앱 HTTP 통합 테스트는 건너뜁니다.
+
+```powershell
+Remove-Item Env:MODERATION_TEST_MYSQL_PORT, Env:MODERATION_TEST_MYSQL_PASSWORD -ErrorAction SilentlyContinue
+.\gradlew.bat clean test bootJar
+```
 
 ## 이미지와 개발 서버 검증
 
@@ -70,7 +97,7 @@ flyway -baselineVersion=1 baseline
 
 팀 Compose 원본과 실행 중인 팀 컨테이너는 읽기 전용입니다. 기존 이미지 참조는 `benefried/moderation:latest`, 네트워크는 `louiekury-network`입니다. 서비스는 팀이 제공하는 `MYSQL_*`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_HOSTNAME`을 읽습니다. 프로필과 호스트 포트 게시가 없는 팀 기본 환경에서 Gateway는 등록된 서비스의 내부 문서를 읽습니다.
 
-팀 절차로 배포되면 배포 커밋·이미지 식별자·시각과 다음 세 결과를 기록합니다. 현재 개발 서버와 운영 배포 결과는 미검증입니다.
+조사한 Gateway `dev@dcd288c5`의 신고 업무 라우트는 주석 상태이며 팀 Compose의 신고 블록에는 내부 토큰 검증 키가 없습니다. 실제 Auth·Gateway·Board, 개발 DB와 프론트 화면 연동은 미검증입니다. 팀 절차로 배포되면 배포 커밋·이미지 식별자·시각과 다음 세 결과를 기록합니다.
 
 1. 개발 Eureka에서 `GET /eureka/apps/MODERATION-SERVICE`를 조회해 해당 인스턴스 상태가 `UP`, 등록 호스트가 `moderation-service`인지 확인합니다.
 2. 같은 배포에서 Gateway의 `GET /moderation-service/api/docs`가 HTTP 200과 제목 `Moderation Service API`인 OpenAPI 문서를 반환하는지 확인합니다.

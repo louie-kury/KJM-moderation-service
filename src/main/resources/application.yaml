@@ -8,6 +8,10 @@ spring:
   flyway:
     baseline-on-migrate: false
 
+moderation:
+  board:
+    base-url: http://board-service:8080
+
 eureka:
   client:
     fetch-registry: false
