@@ -20,7 +20,9 @@
 
 응답을 잃으면 같은 키·입력으로 재전송합니다. 최초 접수 시각부터 24시간 미만에만 기존 접수증을 반환합니다. 정확한 만료 시각부터는 본인 내역에서 확인하며, 같은 계정의 같은 글은 키를 바꿔도 409입니다.
 
-Gateway 외부 경로는 위 경로 앞에 `/moderation-service`를 붙입니다. 신고 앱은 Gateway가 전달한 `X-Account-Id`와 `X-Internal-Token`을 세 경로 모두에서 검증합니다. `MODERATION_INTERNAL_TOKEN_SECRET`에는 해당 서비스용 Gateway 원문 키(UTF-8 32바이트 이상)를 비밀 관리 경로로 공급합니다. 키를 설정하지 않으면 신고 API는 503, 설정된 상태에서 신원 증명이 누락되거나 잘못되면 401을 반환합니다. Board 주소는 Spring 설정 `moderation.board.base-url`이며 기본값은 `http://board-service:8080`입니다. [조회·오류 계약](docs/moderation.md)
+팀 공용 Swagger UI에서 호출할 때는 **Authorize**에 Auth의 액세스 토큰을 입력합니다. Gateway가 외부 Bearer를 검증하고 내부 신원 헤더를 만들어 전달합니다. 외부 요청 경로는 `/moderation-service/api/…`이며 OpenAPI의 `paths`는 서비스 경로 `/api/…`를 사용합니다. 신고 문서의 상대 서버는 `/moderation-service`이고 Gateway 문서 프록시도 같은 값으로 설정합니다. 요청을 신고 앱 호스트로 직접 보내면 외부 Bearer만으로는 인증되지 않습니다. 조사한 Gateway dev에서는 신고 업무 라우트가 주석 상태여서 실제 개발 서버 호출은 미검증입니다. [Gateway 문서 프록시](https://github.com/louie-kury/gateway/blob/dcd288c5/src/main/java/com/example/gateway/config/ServiceApiDocsProxyController.java#L52-L56)
+
+신고 앱은 Gateway가 전달한 `X-Account-Id`와 `X-Internal-Token`을 세 경로 모두에서 검증합니다. `MODERATION_INTERNAL_TOKEN_SECRET`에는 서비스용 Gateway 원문 키(UTF-8 32바이트 이상)를 비밀 관리 경로로 공급합니다. 신고 서비스의 내부 검증 키 미설정은 503, 잘못된 내부 신원은 401이며 둘 다 `{code,message}`입니다. Gateway 자체는 잘못된 외부 Bearer에 401 JSON을, 인증 의존 서비스의 장애 등에는 본문 없는 503을 반환할 수 있습니다. Board 주소는 `moderation.board.base-url`이며 기본값은 `http://board-service:8080`입니다. [Gateway 인증 필터](https://github.com/louie-kury/gateway/blob/dcd288c5/src/main/java/com/example/gateway/adapter/in/web/AccessIdentityGatewayFilter.java) · [신고 오류 계약](docs/moderation.md)
 
 ## 저장·조회와 Board 응답
 

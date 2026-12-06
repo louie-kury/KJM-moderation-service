@@ -1,6 +1,7 @@
 package com.louiekury.moderation.report.adapter.in.web;
 
 import com.louiekury.moderation.report.domain.ReportException;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import org.springframework.dao.DataAccessException;
@@ -16,6 +17,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice(assignableTypes = ReportController.class)
 class ReportErrorHandler {
+    @Schema(name = "ReportError", requiredProperties = {"code", "message"})
     record ErrorBody(String code, String message) {}
 
     @ExceptionHandler(ReportWebException.class)

@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +43,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfEnvironmentVariable(named = "MODERATION_TEST_MYSQL_PORT", matches = "[0-9]+")
@@ -96,6 +99,123 @@ class ReportHttpIntegrationTest {
     }
 
     @Test
+    void publishesOnlyPublicBearerInputsForEachReportOperation() throws Exception {
+        var docs = openApiDocument();
+        var schemes = docs.at("/components/securitySchemes");
+        var jwtSchemes = new HashSet<String>();
+        schemes.properties().forEach(entry -> {
+            var scheme = resolve(docs, entry.getValue());
+            if ("http".equals(scheme.path("type").asString(""))
+                && "bearer".equalsIgnoreCase(scheme.path("scheme").asString(""))
+                && "JWT".equalsIgnoreCase(scheme.path("bearerFormat").asString(""))) {
+                jwtSchemes.add(entry.getKey());
+            }
+        });
+        assertFalse(jwtSchemes.isEmpty(), "A public HTTP bearer JWT scheme is required");
+        for (String path : List.of("/api/report-reasons", REPORTS, ME)) {
+            boolean post = path.equals(REPORTS);
+            var item = docs.path("paths").path(path);
+            var op = item.path(post ? "post" : "get");
+            assertFalse(docs.path("paths").has("/moderation-service" + path), path);
+            assertFalse(item.has("servers") || op.has("servers"), "Use the Gateway document's root server: " + path);
+            var requirements = op.has("security") ? op.get("security") : docs.path("security");
+            assertFalse(requirements.isEmpty(), path);
+            for (var alternative : requirements) {
+                assertEquals(1, alternative.size(), path);
+                assertTrue(jwtSchemes.contains(alternative.propertyNames().iterator().next()), path);
+            }
+            var headers = new HashSet<String>();
+            for (var params : List.of(item.path("parameters"), op.path("parameters"))) {
+                for (var parameter : params) {
+                    var resolved = resolve(docs, parameter);
+                    if ("header".equals(resolved.path("in").asString(""))) {
+                        headers.add(resolved.path("name").asString(""));
+                        assertTrue(resolved.path("required").asBoolean(), path);
+                        assertEquals("string", resolve(docs, resolved.path("schema")).path("type").asString(""),
+                            path + " " + resolved.path("name").asString(""));
+                    }
+                }
+            }
+            assertEquals(post ? Set.of("Idempotency-Key") : Set.of(), headers, path);
+        }
+    }
+
+    @Test
+    void publishesStatusCodesAndJsonExamplesMatchingTheReportHttpContract() throws Exception {
+        var docs = openApiDocument();
+        for (String path : List.of("/api/report-reasons", REPORTS, ME)) {
+            boolean post = path.equals(REPORTS);
+            var responses = docs.path("paths").path(path).path(post ? "post" : "get").path("responses");
+            var success = resolve(docs, responses.path(post ? "201" : "200"));
+            var content = success.path("content");
+            assertFalse(content.isEmpty(), path);
+            for (var mediaType : content) {
+                var data = resolve(docs, resolve(docs, mediaType.path("schema")).at("/properties/data"));
+                if (path.equals("/api/report-reasons")) {
+                    assertEquals("array", data.path("type").asString(""), path);
+                    assertTrue(resolve(docs, data.path("items")).path("properties").has("reasonCode"), path);
+                } else {
+                    assertTrue(data.path("properties").has(post ? "reportId" : "content"), path);
+                }
+            }
+            var errors = new HashMap<>(Map.of(
+                "400", Set.of("VALIDATION_ERROR"), "401", Set.of("UNAUTHORIZED"),
+                "500", Set.of("INTERNAL_SERVER_ERROR"), "503", Set.of("SERVICE_UNAVAILABLE")));
+            if (post) {
+                errors.put("400", Set.of("VALIDATION_ERROR", "INVALID_REPORT_REASON", "SELF_REPORT_NOT_ALLOWED"));
+                errors.put("404", Set.of("NOT_FOUND"));
+                errors.put("409", Set.of("REPORT_ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT"));
+            } else if (path.equals("/api/report-reasons")) {
+                errors.put("400", Set.of("VALIDATION_ERROR", "INVALID_TARGET_TYPE"));
+            }
+            for (var entry : errors.entrySet()) {
+                String label = path + " " + entry.getKey();
+                var response = resolve(docs, responses.path(entry.getKey()));
+                String description = response.path("description").asString("");
+                if (entry.getKey().equals("401")) {
+                    assertTrue(description.contains("Gateway"), label);
+                }
+                if (entry.getKey().equals("503")) {
+                    assertTrue(description.contains("Gateway") && description.contains("본문"), label);
+                    if (post) {
+                        assertTrue(description.contains("Board"), label);
+                    }
+                }
+                var json = response.at("/content/application~1json");
+                var schema = resolve(docs, json.path("schema"));
+                var props = schema.path("properties");
+                assertEquals(2, props.size(), label);
+                assertEquals("string", props.at("/code/type").asString(""), label);
+                assertEquals("string", props.at("/message/type").asString(""), label);
+                var codes = new HashSet<String>();
+                if (json.has("example")) {
+                    codes.add(errorExampleCode(json.get("example"), label));
+                }
+                for (var example : json.path("examples")) {
+                    codes.add(errorExampleCode(resolve(docs, example).path("value"), label));
+                }
+                assertEquals(entry.getValue(), codes, label);
+            }
+        }
+    }
+
+    private JsonNode openApiDocument() throws Exception {
+        var response = call("/api/docs", null, null, null, null);
+        assertEquals(200, response.statusCode());
+        return JsonMapper.builder().build().readTree(response.body());
+    }
+
+    private static JsonNode resolve(JsonNode docs, JsonNode item) {
+        return item.has("$ref") ? docs.at(item.get("$ref").asString().substring(1)) : item;
+    }
+
+    private static String errorExampleCode(JsonNode value, String label) {
+        assertEquals(2, value.size(), label);
+        assertFalse(value.path("message").asString("").isBlank(), label);
+        return value.path("code").asString("");
+    }
+
+    @Test
     void requiresIdentityToReadActiveReasons() throws Exception {
         var request = HttpRequest.newBuilder(base.resolve("/api/report-reasons?targetType=POST")).GET().build();
         assertEquals(401, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
@@ -113,6 +233,8 @@ class ReportHttpIntegrationTest {
     @Test
     void listsActivePostReasonsAndRejectsAnInactiveReason() throws Exception {
         var account = UUID.randomUUID();
+        assertError(get("/api/report-reasons", account), 400, "VALIDATION_ERROR");
+        assertError(get("/api/report-reasons?targetType=COMMENT", account), 400, "INVALID_TARGET_TYPE");
         db.update("""
             INSERT INTO report_reason (uuid,target_type,code,name,active)
             VALUES (UUID(),'POST','INACTIVE_FIXTURE','중지',0),

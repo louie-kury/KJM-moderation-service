@@ -35,6 +35,12 @@
 
 목록의 `targetDeleted=true`는 소유 서비스가 삭제를 명확히 확인한 경우에만 반환하고 화면에 ‘삭제된 게시글’을 표시한다. `false`는 삭제 미확인을 뜻하며 글을 열 수 있다는 보장은 없다. 현재 구현은 삭제 확인 경로가 없어 모든 행에 `false`를 반환한다. 아래 클릭 동작은 프론트 검증 대상이다. 사용자가 글 링크를 누르면 프론트는 Board 상세의 200에서 글을 열고, 원인을 구분할 수 없는 404에서는 ‘현재 볼 수 없는 게시글입니다’를 표시한다. 타임아웃·5xx에서는 일시적 실패를 안내하고 재시도를 제공한다. 어떤 경우에도 목록의 신고 행과 집계를 보존한다.
 
+### 공개 Swagger 문서의 근거
+
+- Pet `dev@6a1d50f2`는 OpenAPI 설정에 HTTP Bearer JWT 스킴을 등록하고 메서드별로 인증과 오류 스키마를 표시한다. 서버 URL은 해당 설정에서 지정하지 않는다. Pet은 자체적으로 Auth JWKS로 외부 토큰을 검증하며 업무 오류는 신고와 같은 `{code,message}`다. [OpenAPI 설정](https://github.com/louie-kury/JYJ-pet-service/blob/6a1d50f2/src/main/java/com/louiekury/pet/global/config/OpenApiConfig.java#L13-L16) · [메서드별 계약](https://github.com/louie-kury/JYJ-pet-service/blob/6a1d50f2/src/main/java/com/louiekury/pet/global/swagger/PetControllerDocs.java#L16-L37) · [토큰 검증](https://github.com/louie-kury/JYJ-pet-service/blob/6a1d50f2/src/main/java/com/louiekury/pet/global/security/AuthenticatedMember.java#L33-L64) · [오류 응답](https://github.com/louie-kury/JYJ-pet-service/blob/6a1d50f2/src/main/java/com/louiekury/pet/global/web/exception/GlobalExceptionHandler.java#L23-L35)
+- Board `dev@eb0bc036`는 서버 `/`와 전역 Bearer를 선언하고 공개 게시글 목록·상세에는 메서드의 빈 보안 선언을 쓴다. 게시글 생성은 내부 `X-Account-Id`를 받으며, 오류 래퍼는 숫자 `status`·`message`·`data`를 사용한다. 신고의 세 경로에는 모두 인증이 필요하다. [서버·보안 스킴](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036/src/main/java/com/louiekury/board/common/swagger/SwaggerConfig.java#L12-L17) · [공개·인증 메서드](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036/src/main/java/com/louiekury/board/post/adapter/in/web/PostController.java#L63-L86) · [게시글 오류](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036/src/main/java/com/louiekury/board/post/adapter/in/web/exception/PostExceptionHandler.java#L22-L31) · [응답 필드](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036/src/main/java/com/louiekury/board/common/response/BaseResponseEntity.java#L7-L15)
+- 신고의 사용자용 입력은 Auth의 RS256 액세스 토큰이다. Gateway `dev@dcd288c5`가 외부 Bearer를 검증하고 기존 내부 신원 헤더를 제거한 뒤 검증한 신원을 전달한다. Gateway의 401(`UNAUTHORIZED`, ‘인증이 필요합니다.’)과 본문 없는 503은 신고 서비스가 생성하는 401·503 JSON과 구분한다. 신고 명세는 `servers=/moderation-service`와 서비스 경로 `/api/…`를 사용한다. 공용 Swagger 문서에서는 Gateway 프록시가 같은 서버 값으로 교체한다. [외부 토큰 검증](https://github.com/louie-kury/gateway/blob/dcd288c5/src/main/java/com/example/gateway/adapter/out/jwt/JwksAccessTokenVerifier.java) · [인증 필터](https://github.com/louie-kury/gateway/blob/dcd288c5/src/main/java/com/example/gateway/adapter/in/web/AccessIdentityGatewayFilter.java) · [문서 프록시](https://github.com/louie-kury/gateway/blob/dcd288c5/src/main/java/com/example/gateway/config/ServiceApiDocsProxyController.java#L52-L56)
+
 ## 저장소 근거와 한 PR의 변경
 
 [Flyway V1](../../src/main/resources/db/migration/V1__create_moderation_schema.sql), 팀 `deploy/mysql/init/01_write.sql`의 `USE svc_moderation` 절과 `03_seed.sql`, [신고 ERD](https://github.com/louie-kury/louie-kury-document/blob/592a2422/docs/erd/svc_moderation.md)를 대조했다.
@@ -110,6 +116,12 @@ JDK 17과 전용 Docker MySQL 8.4.13에서 `clean test bootJar`를 실행해 전
 독립 HTTP QA에서는 합성 신원과 Board 대역으로 두 동시 제출이 동일한 접수증과 201을 반환하고, 입력 충돌과 중복 신고는 각각 409인 것을 확인했다. A·B 계정은 각자 자기 신고 1건만 조회했다. A의 키만 만료한 뒤에도 B의 재전송은 201이었다. 실제 배포된 Auth·Gateway·Board 및 프론트 화면 연동은 미검증이다.
 
 **로그 수정 후 대상 검증.** 기존 WARN 설정에서 중복 키 경합 시 DB 진단 로그에 식별자가 노출되는 것을 재현하고 해당 로그 카테고리만 비활성화했다. 실제 MySQL 경합 3건과 롤백·재시도 1건이 모두 통과했고 건너뜀은 0건이었다. `bootJar`와 독립 리뷰의 수정 확인도 통과했다.
+
+### PR #8의 생성 OpenAPI 검증
+
+기준 커밋 `c22053c`의 실제 `GET /api/docs` 응답에서 공개 Bearer 인증과 경로별 응답 계약을 확인하는 테스트 2건이 실패했다. 첫 수정 후 HTTP 테스트 13건 중 12건이 통과했다. 클래스와 POST 메서드에 함께 선언한 503 응답이 겹쳐 POST의 Board 조회 장애 설명이 사라진 문제를 메서드별 503 선언으로 수정했다. 독립 QA에서 POST 필수 `Idempotency-Key` 헤더의 타입 스키마 누락도 확인했다.
+
+최종 수정 후 JDK 17·전용 Docker MySQL 8.4.13에서 `.\gradlew.bat test --tests '*ReportHttpIntegrationTest' bootJar`를 실행해 HTTP 테스트 13건과 JAR 빌드가 통과했다(건너뜀 0건). 생성 JSON에서 세 경로의 HTTP Bearer JWT 보안, 내부 헤더 비노출, POST 전용 필수 문자열 키, GET 200·POST 201의 `data` 구조를 확인했다. 경로별 400·401·500·503 및 POST 404·409의 오류 스키마·예시와 실제 신고 API 응답을 검증했다. 독립 QA도 최종 JAR(`77F4F517`)의 생성 문서에서 `Idempotency-Key`의 이름, 헤더 위치, 필수 여부, 문자열 타입을 확인했다. 개발 서버의 실제 Gateway·Auth·Board·공용 Swagger UI 연동은 미검증이다.
 
 ## 승인 상태
 
