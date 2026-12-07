@@ -2,8 +2,18 @@ services:
   moderation-service:
     image: ${DEPLOY_IMAGE:?Set DEPLOY_IMAGE}
     container_name: moderation-service
-    env_file:
-      - ${RUNTIME_ENV_FILE:?Set RUNTIME_ENV_FILE}
+    environment:
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:?}"
+      MYSQL_PORT: "${MYSQL_PORT:-3306}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      MYSQL_URL: "jdbc:mysql://${DATA_SERVER_HOST:?}:${MYSQL_PORT:-3306}/svc_moderation"
+      MYSQL_USERNAME: "${REMOTE_DB_USER:?}"
+      MYSQL_PASSWORD: "${REMOTE_DB_PASSWORD:?}"
+      REDIS_HOST: "${DATA_SERVER_HOST:?}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?}"
+      KAFKA_BOOTSTRAP_SERVERS: "${DATA_SERVER_HOST:?}:9092"
+      EUREKA_SERVER_URL: "${EUREKA_SERVER_URL:-http://eureka:8761/eureka/}"
+      EUREKA_INSTANCE_HOSTNAME: "${EUREKA_INSTANCE_HOSTNAME:-moderation-service}"
     networks: [app]
 networks:
   app:
