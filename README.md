@@ -72,7 +72,7 @@ EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 
 **기존 V1 팀 DB.** DB 담당자가 백업을 확보하고 신고 쓰기를 중지한 뒤, `deploy-db/mysql/migrations/moderation_post_report_upgrade.sql`을 첫 오류에서 멈추는 MySQL 배치 모드로 한 번 적용합니다. 기존 신고·사유 연결과 사유 상태의 보존을 확인합니다. `dev` 머지는 개발 서버 자동 배포를 시작하므로, 팀 DB 준비를 확인한 뒤 진행합니다.
 
-앱을 기동하기 전에 `report.reporter_type`의 NULL 허용, `uk_report_post_once`, `uk_pick_report`, `report_submission_key` 테이블, 기본 POST 신고 사유 코드 5종을 확인합니다.
+앱을 기동하기 전에 `SHOW CREATE TABLE`로 `report.reporter_type`의 NULL 허용과 `report.uk_report_post_once`, `report_reason_pick.uk_pick_report`, `report_submission_key.PRIMARY`의 정의를 확인합니다. 기본 POST 신고 사유 코드 5종도 확인합니다. 앱은 기동 시 세 키의 이름, 고유 제약, 컬럼 순서를 읽기 전용으로 확인하고 키가 없거나 정의가 다르면 기동을 중단합니다.
 
 **로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 통합 테스트는 고유한 임시 스키마에 테스트용 SQL을 적용하고 끝나면 삭제합니다. [테스트 스키마](src/test/resources/db/moderation-test-schema.sql)
 
