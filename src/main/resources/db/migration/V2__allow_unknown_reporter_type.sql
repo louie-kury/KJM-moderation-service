@@ -1,2 +1,0 @@
-ALTER TABLE report
-  MODIFY COLUMN reporter_type VARCHAR(20) NULL;

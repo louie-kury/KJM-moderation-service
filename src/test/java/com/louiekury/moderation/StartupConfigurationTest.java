@@ -29,7 +29,18 @@ class StartupConfigurationTest {
         assertEquals(jdbcUrl, environment.getRequiredProperty("spring.datasource.url"));
         assertEquals("fixture-user", environment.getRequiredProperty("spring.datasource.username"));
         assertEquals("fixture-password", environment.getRequiredProperty("spring.datasource.password"));
-        assertFalse(environment.getProperty("spring.flyway.baseline-on-migrate", Boolean.class, false));
+        assertEquals("none", environment.getRequiredProperty("spring.jpa.hibernate.ddl-auto"));
+    }
+
+    @Test
+    @DisplayName("Board 팀 DNS 주소가 기본값이고 환경변수로 바꿀 수 있다")
+    void usesTheTeamBoardAddressByDefaultAndAllowsAnOverride() {
+        assertEquals("http://board-service:8080",
+            loadConfiguration(Map.of()).getRequiredProperty("moderation.board.base-url"));
+
+        String boardUrl = "http://board.example.test:9080";
+        assertEquals(boardUrl, loadConfiguration(Map.of("MODERATION_BOARD_BASE_URL", boardUrl))
+            .getRequiredProperty("moderation.board.base-url"));
     }
 
     @Test

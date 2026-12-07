@@ -1,3 +1,5 @@
+-- Test setup mirrors the moderation schema and default reasons in the team SQL.
+
 CREATE TABLE report_reason (
   id          BIGINT       NOT NULL AUTO_INCREMENT,
   uuid        CHAR(36)     NOT NULL,
@@ -15,7 +17,7 @@ CREATE TABLE report (
   id                   BIGINT       NOT NULL AUTO_INCREMENT,
   uuid                 CHAR(36)     NOT NULL,
   reporter_uuid        CHAR(36)     NOT NULL,
-  reporter_type        VARCHAR(20)  NOT NULL,
+  reporter_type        VARCHAR(20)  NULL,
   target_uuid          CHAR(36)     NOT NULL,
   target_type          VARCHAR(30)  NOT NULL,
   content              VARCHAR(2000) NOT NULL,
@@ -24,8 +26,11 @@ CREATE TABLE report (
   resolution_note      VARCHAR(2000) NULL,
   created_at           DATETIME     NOT NULL,
   reviewed_at          DATETIME     NULL,
+  reported_post_uuid   CHAR(36)
+    GENERATED ALWAYS AS (CASE WHEN target_type = 'POST' THEN target_uuid END) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_report_uuid (uuid),
+  UNIQUE KEY uk_report_post_once (reporter_uuid, reported_post_uuid),
   KEY idx_report_status_created (status, created_at),
   KEY idx_report_target (target_type, target_uuid),
   KEY idx_report_reporter (reporter_uuid, created_at),
@@ -40,10 +45,22 @@ CREATE TABLE report_reason_pick (
   report_reason_id BIGINT NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_report_reason_pick (report_id, report_reason_id),
+  UNIQUE KEY uk_pick_report (report_id),
   KEY idx_report_reason_pick_reason (report_reason_id),
   CONSTRAINT fk_pick_report FOREIGN KEY (report_id) REFERENCES report (id),
   CONSTRAINT fk_pick_reason FOREIGN KEY (report_reason_id) REFERENCES report_reason (id)
 ) ENGINE=InnoDB COMMENT='신고-사유 N:M';
+
+CREATE TABLE report_submission_key (
+  reporter_uuid CHAR(36) NOT NULL,
+  key_digest    BINARY(32) NOT NULL,
+  input_digest  BINARY(32) NOT NULL,
+  report_id     BIGINT NULL,
+  expires_at    DATETIME(6) NULL,
+  PRIMARY KEY (reporter_uuid, key_digest),
+  KEY idx_submission_expiry (expires_at),
+  CONSTRAINT fk_submission_report FOREIGN KEY (report_id) REFERENCES report (id)
+) ENGINE=InnoDB COMMENT='POST /api/reports 접수 요청의 멱등 키';
 
 CREATE TABLE outbox (
   id             BIGINT       NOT NULL AUTO_INCREMENT,
@@ -57,3 +74,10 @@ CREATE TABLE outbox (
   UNIQUE KEY uk_outbox_event (event_id),
   KEY idx_outbox_unpublished (published_at, id)
 ) ENGINE=InnoDB COMMENT='moderation 트랜잭셔널 아웃박스';
+
+INSERT INTO report_reason (uuid, target_type, code, name, active) VALUES
+('rr000000-0000-4000-8000-000000000001', 'POST', 'SPAM', '스팸', 1),
+('rr000000-0000-4000-8000-000000000002', 'POST', 'ABUSE', '욕설', 1),
+(UUID(), 'POST', 'SEXUAL_CONTENT', '음란물', 1),
+(UUID(), 'POST', 'PERSONAL_INFORMATION', '개인정보 노출', 1),
+(UUID(), 'POST', 'OTHER', '기타', 1);

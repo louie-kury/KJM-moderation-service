@@ -11,10 +11,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.louiekury.moderation.ModerationApplication;
+import com.louiekury.moderation.ModerationTestSchema;
 import com.louiekury.moderation.report.application.port.in.ReportReceipt;
 import com.louiekury.moderation.report.application.port.out.PostAuthorLookup;
 import com.louiekury.moderation.report.application.service.command.SubmitReportService;
 import com.louiekury.moderation.report.domain.ReportException;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -59,17 +61,20 @@ class SubmitReportMySqlIntegrationTest {
     private JdbcTemplate independentDb;
 
     @BeforeAll
-    void openSchema() {
+    void openSchema() throws SQLException {
         String url = "jdbc:mysql://127.0.0.1:" + Integer.parseInt(System.getenv("MODERATION_TEST_MYSQL_PORT")) + "/";
         String password = System.getenv("MODERATION_TEST_MYSQL_PASSWORD");
         var fixtureServer = new JdbcTemplate(new DriverManagerDataSource(url, "root", password));
         fixtureServer.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
         server = fixtureServer;
-        independentDb = new JdbcTemplate(new DriverManagerDataSource(url + schema, "root", password));
+        var fixtureDataSource = new DriverManagerDataSource(url + schema, "root", password);
+        ModerationTestSchema.initialize(fixtureDataSource);
+        independentDb = new JdbcTemplate(fixtureDataSource);
         context = new SpringApplicationBuilder(ModerationApplication.class, Fixtures.class)
             .web(WebApplicationType.NONE)
             .run("--spring.datasource.url=" + url + schema, "--spring.datasource.username=root",
                 "--spring.datasource.password=" + password, "--eureka.client.enabled=false",
+                "--moderation.board.base-url=http://127.0.0.1:1",
                 "--spring.datasource.hikari.connection-init-sql=SET timestamp=1800000000.123456");
         reports = context.getBean(SubmitReportService.class);
         board = context.getBean(PostAuthorLookup.class);

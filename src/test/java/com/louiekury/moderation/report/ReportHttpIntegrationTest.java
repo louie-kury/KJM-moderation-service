@@ -9,12 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 import com.louiekury.moderation.ModerationApplication;
+import com.louiekury.moderation.ModerationTestSchema;
 import com.louiekury.moderation.report.application.port.out.PostAuthorLookup;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Comparator;
@@ -30,6 +32,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -57,24 +60,34 @@ class ReportHttpIntegrationTest {
     private static final String REPORTS = "/api/reports";
     private static final String ME = "/api/reports/me";
     private static final UUID AUTHOR = UUID.randomUUID();
-    private final String schema = "moderation_test_" + UUID.randomUUID().toString().replace("-", "");
+    private final String fixtureId = UUID.randomUUID().toString().replace("-", "");
+    private final String schema = "moderationtest" + fixtureId;
+    private final String appUser = "moderation_" + fixtureId.substring(0, 16);
     private final HttpClient http = HttpClient.newHttpClient();
     private JdbcTemplate server;
+    private JdbcTemplate fixtureDb;
     private JdbcTemplate db;
     private ConfigurableApplicationContext context;
     private URI base;
 
     @BeforeAll
-    void startApp() {
+    void startApp() throws SQLException {
         String url = "jdbc:mysql://127.0.0.1:" + Integer.parseInt(System.getenv("MODERATION_TEST_MYSQL_PORT")) + "/";
         String password = System.getenv("MODERATION_TEST_MYSQL_PASSWORD");
         var fixtureServer = new JdbcTemplate(new DriverManagerDataSource(url, "root", password));
         fixtureServer.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
         server = fixtureServer;
+        var fixtureDataSource = new DriverManagerDataSource(url + schema, "root", password);
+        ModerationTestSchema.initialize(fixtureDataSource);
+        fixtureDb = new JdbcTemplate(fixtureDataSource);
+        String appPassword = UUID.randomUUID().toString();
+        server.execute("CREATE USER '%s'@'%%' IDENTIFIED BY '%s'".formatted(appUser, appPassword));
+        server.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON %s.* TO '%s'@'%%'".formatted(schema, appUser));
         context = new SpringApplicationBuilder(ModerationApplication.class, Fixtures.class)
             .run("--server.address=127.0.0.1", "--server.port=0", "--eureka.client.enabled=false",
-                "--spring.datasource.url=" + url + schema, "--spring.datasource.username=root",
-                "--spring.datasource.password=" + password,
+                "--spring.datasource.url=" + url + schema, "--spring.datasource.username=" + appUser,
+                "--spring.datasource.password=" + appPassword,
+                "--moderation.board.base-url=http://127.0.0.1:1",
                 "--moderation.gateway.internal-token-secret=" + FIXTURE_KEY);
         db = context.getBean(JdbcTemplate.class);
         int port = ((WebServerApplicationContext) context).getWebServer().getPort();
@@ -88,6 +101,7 @@ class ReportHttpIntegrationTest {
         }
         if (server != null) {
             server.execute("DROP DATABASE " + schema);
+            server.execute("DROP USER IF EXISTS '%s'@'%%'".formatted(appUser));
         }
     }
 
@@ -98,6 +112,21 @@ class ReportHttpIntegrationTest {
         PostAuthorLookup publicBoard() {
             return post -> Optional.of(AUTHOR);
         }
+    }
+
+    @Test
+    @DisplayName("준비된 DB에서 DML 계정으로 기동하면 상태가 UP이고 Flyway 이력이 없다")
+    void startsOnThePreparedSchemaWithDataPermissionsOnly() throws Exception {
+        var request = HttpRequest.newBuilder(base.resolve("/actuator/health")).GET().build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(200, response.statusCode());
+        assertEquals("UP", JsonPath.parse(response.body()).read("$.status", String.class));
+        assertEquals(appUser + "@%", db.queryForObject("SELECT CURRENT_USER()", String.class));
+        assertEquals(0, db.queryForObject("""
+            SELECT COUNT(*) FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'flyway_schema_history'
+            """, Integer.class));
     }
 
     @Test
@@ -451,7 +480,7 @@ class ReportHttpIntegrationTest {
     void readsLegacyReportIdAndJoinedInactiveReasonAtTheStoredUtcTime() throws Exception {
         var account = UUID.randomUUID();
         String reportId = "rp000000-0000-4000-8000-000000000001";
-        String reasonId = "rr000000-0000-4000-8000-000000000001";
+        String reasonId = "rr000000-0000-4000-8000-000000000099";
         String targetId = "b0000000-0000-4000-8000-000000000002";
         db.update("""
             INSERT INTO report_reason (uuid, target_type, code, name, active)
@@ -531,7 +560,7 @@ class ReportHttpIntegrationTest {
     @Test
     void returnsOnlyPublicErrorFieldsWhenReasonPersistenceFails() throws Exception {
         var account = UUID.randomUUID();
-        db.execute("""
+        fixtureDb.execute("""
             CREATE TRIGGER fixture_http_failure BEFORE INSERT ON report_reason_pick
             FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture_private_db_diagnostic'
             """);
@@ -545,7 +574,7 @@ class ReportHttpIntegrationTest {
             assertFalse(response.body().contains("fixture-private"));
             assertFalse(response.body().contains("report_reason_pick"));
         } finally {
-            db.execute("DROP TRIGGER fixture_http_failure");
+            fixtureDb.execute("DROP TRIGGER fixture_http_failure");
         }
         assertEquals(0, success(get(ME, account), 200).<Integer>read("$.data.totalElements"));
     }
