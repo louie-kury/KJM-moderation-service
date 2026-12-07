@@ -68,7 +68,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ vars.IMAGE_REPOSITORY || format('{0}/board', secrets.DOCKER_USERNAME) }}:latest
+          tags: ${{ secrets.DOCKER_USERNAME }}/moderation:latest
 
   deploy-dev:
     if: github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'develop')

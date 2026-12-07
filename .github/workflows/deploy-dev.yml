@@ -20,10 +20,12 @@ jobs:
         shell: powershell
         env:
           COMPOSE_DIR: ${{ vars.DEV_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'board-service' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/board', secrets.DOCKER_USERNAME) }}:latest
+          COMPOSE_SERVICE: moderation-service
+          DEPLOY_IMAGE: ${{ secrets.DOCKER_USERNAME }}/moderation:latest
         run: |
           Set-Location -LiteralPath $env:COMPOSE_DIR -ErrorAction Stop
+          docker compose -f docker-compose.yml config --quiet $env:COMPOSE_SERVICE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $override = @"
           services:
             ${env:COMPOSE_SERVICE}:

@@ -20,8 +20,8 @@ jobs:
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
           COMPOSE_DIR: ${{ vars.PROD_COMPOSE_DIR }}
-          COMPOSE_SERVICE: ${{ vars.COMPOSE_SERVICE || 'board-service' }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/board', secrets.DOCKER_USERNAME) }}:latest
+          COMPOSE_SERVICE: moderation-service
+          DEPLOY_IMAGE: ${{ secrets.DOCKER_USERNAME }}/moderation:latest
         run: |
           set -euo pipefail
           : "${EC2_HOST:?}" "${COMPOSE_DIR:?}" "${KNOWN_HOSTS:?}"
@@ -36,6 +36,7 @@ jobs:
           cd "$1"
           service="$2"
           image="$3"
+          docker compose -f docker-compose.yml config --quiet "$service"
           printf 'services:\n  %s:\n    image: %s\n' "$service" "$image" |
             docker compose -f docker-compose.yml -f - up -d --no-deps --pull always --wait "$service"
           REMOTE
