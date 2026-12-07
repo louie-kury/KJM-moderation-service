@@ -1,58 +1,53 @@
 spring:
   application:
     name: moderation-service
+
   datasource:
-    url: ${MYSQL_URL}
-    username: ${MYSQL_USERNAME}
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3306/svc_moderation}
+    username: ${MYSQL_USERNAME:vet_command}
     password: ${MYSQL_PASSWORD}
-  flyway:
-    baseline-on-migrate: false
+
   jpa:
-    open-in-view: false
     hibernate:
-      ddl-auto: validate
+      ddl-auto: none
 
-# MySQL 오류 원문에는 신고자·게시글 UUID 등 키 값이 포함될 수 있다.
-logging:
-  level:
-    org.hibernate.orm.jdbc.error: "OFF"
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
 
-moderation:
-  board:
-    base-url: http://board-service:8080
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
 
 eureka:
   client:
-    fetch-registry: false
+    enabled: ${EUREKA_ENABLED:true}
+    register-with-eureka: true
     service-url:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
   instance:
-    hostname: ${EUREKA_INSTANCE_HOSTNAME:moderation-service}
+    prefer-ip-address: ${EUREKA_INSTANCE_PREFER_IP_ADDRESS:false}
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
 
+# OpenAPI 문서와 Swagger UI는 SWAGGER_ENABLED로 함께 제어한다.
 springdoc:
   api-docs:
     path: /api/docs
-  swagger-ui:
-    enabled: false
-
----
-
-spring:
-  config:
-    activate:
-      on-profile: "(local | dev) & !prod"
-
-springdoc:
+    enabled: true
   swagger-ui:
     enabled: true
-
----
-
-spring:
-  config:
-    activate:
-      on-profile: prod
-
-springdoc:
-  api-docs:
-    enabled: false
