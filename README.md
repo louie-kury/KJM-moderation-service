@@ -86,6 +86,42 @@ flyway -baselineVersion=1 baseline
 
 앱을 기동해 V2~V6을 적용합니다. 버전 1의 `BASELINE`과 버전 2~6의 성공한 `SQL` 이력을 확인하고, Flyway `validate`와 재기동으로 재적용 0건을 확인합니다. 기존 신고·선택과 사유 이름·활성 상태를 대조합니다. V3은 사유가 0개 또는 여러 개인 기존 신고가 있으면 중단합니다. 이미 이력이 있는 DB는 이력을 먼저 검토합니다. 팀 `../deploy/mysql/init/04_grants.sql`의 DML 권한만으로는 이 마이그레이션을 실행할 수 없어 개발 DB에 적용할 권한과 경로를 별도로 확인해야 합니다.
 
+**팀 개발 DB 최초 적용.** `svc_moderation`에 기존 테이블이 있고 Flyway 이력이 없다는 오류로 서비스가 중단되면, 다음 순서로 전환합니다.
+
+1. 배포 서비스가 연결하는 MySQL 서버와 스키마를 확인합니다. DB 담당자와 적용 시점 및 이력 테이블 생성과 V2~V6 적용 권한이 있는 계정을 확인합니다. 기존 이력이 보이면 `flyway info`로 확인한 버전을 기준으로 후속 적용 범위를 판단합니다.
+2. 팀 DB를 백업해 격리 DB로 복원합니다. 위 절차대로 V1 테이블 정의와 기존 시드를 대조합니다. 복제본의 스키마를 기본 스키마로 선택하고 아래 조회를 실행해 두 건수가 모두 `0`인지 확인합니다. 구조가 다르거나 건수가 `0`보다 크면 적용을 멈추고 차이를 확인합니다.
+
+```sql
+SELECT COUNT(*) AS reports_with_invalid_reason_count
+FROM (
+    SELECT r.id
+    FROM report r
+    LEFT JOIN report_reason_pick p ON p.report_id = r.id
+    GROUP BY r.id
+    HAVING COUNT(p.id) <> 1
+) AS invalid_reasons;
+
+SELECT COUNT(*) AS duplicate_post_report_groups
+FROM (
+    SELECT reporter_uuid, target_uuid
+    FROM report
+    WHERE target_type = 'POST'
+    GROUP BY reporter_uuid, target_uuid
+    HAVING COUNT(*) > 1
+) AS duplicate_reports;
+```
+
+3. 배포 이미지와 같은 V1~V6 SQL이 들어 있는 디렉터리를 `FLYWAY_LOCATIONS`에 `filesystem:` 경로로 지정합니다. 복제본 JDBC URL과 마이그레이션 계정을 `FLYWAY_URL`·`FLYWAY_USER`·`FLYWAY_PASSWORD`에 설정하고, `flyway info`에서 대상 DB와 버전을 확인합니다. 이력이 없는 V1 상태에서 아래 명령을 순서대로 실행합니다. 각 명령이 성공하면 다음 명령을 실행합니다.
+
+```sh
+flyway -baselineVersion=1 baseline
+flyway -target=6 migrate
+flyway validate
+```
+
+4. 복제본의 기존 신고·선택과 사유 데이터가 보존됐는지 확인합니다. 복제본 검증이 통과하면 합의한 시점에 팀 DB의 연결 대상·이력·사전 조회 결과를 다시 확인하고 같은 명령을 실행합니다. 이력에서 V1 `BASELINE`과 V2~V6 `SQL`의 성공 및 `flyway validate` 결과를 기록합니다. 적용 오류가 나면 이력과 오류를 확인한 뒤 재시도 여부를 결정합니다.
+5. 적용 결과를 배포 담당자에게 전달합니다. 담당자는 기존 서비스를 재기동하고 시작 로그, `/actuator/health`의 HTTP 200 및 `UP`, 아래 개발 서버 검증 결과를 확인합니다. [개발 서버 검증](#이미지와-개발-서버-검증)
+
 **로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 테스트는 고유한 임시 스키마를 생성하고 끝나면 삭제합니다.
 
 ```powershell
