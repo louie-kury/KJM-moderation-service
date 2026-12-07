@@ -4,6 +4,7 @@ services:
     container_name: moderation-service
     environment:
       SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:?}"
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "true"
       MYSQL_PORT: "${MYSQL_PORT:-3306}"
       REDIS_PORT: "${REDIS_PORT:-6379}"
       MYSQL_URL: "jdbc:mysql://${DATA_SERVER_HOST:?}:${MYSQL_PORT:-3306}/svc_moderation"
