@@ -20,6 +20,15 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
+moderation:
+  board:
+    base-url: ${MODERATION_BOARD_BASE_URL:http://board-service:8080}
+
+# MySQL 오류 원문에는 신고자·게시글 식별자가 포함될 수 있다.
+logging:
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"
+
 server:
   port: 8080
 

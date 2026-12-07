@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.sql.SQLException;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.dao.DataAccessException;
@@ -14,10 +14,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 @EnabledIfEnvironmentVariable(named = "MODERATION_TEST_MYSQL_PORT", matches = "[0-9]+")
-class ReporterTypeMigrationIntegrationTest {
+class ReporterTypeSchemaIntegrationTest {
 
     @Test
-    void preservesExistingReporterTypesAndAllowsAnUnknownTypeWithoutLosingIdentity() {
+    @DisplayName("신고자 유형의 NULL과 기존 유효값을 허용하고 잘못된 유형과 신고자 UUID 누락을 거부한다")
+    void acceptsKnownOrNullReporterTypesAndRequiresAValidIdentity() throws SQLException {
         int port = Integer.parseInt(System.getenv("MODERATION_TEST_MYSQL_PORT"));
         String url = "jdbc:mysql://127.0.0.1:" + port + "/";
         String password = System.getenv("MODERATION_TEST_MYSQL_PASSWORD");
@@ -27,15 +28,12 @@ class ReporterTypeMigrationIntegrationTest {
         try {
             var source = new DriverManagerDataSource(url + schema, "root", password);
             JdbcTemplate db = new JdbcTemplate(source);
-            Flyway.configure().dataSource(source).target("1").load().migrate();
+            ModerationTestSchema.initialize(source);
             String caregiver = UUID.randomUUID().toString();
             String vet = UUID.randomUUID().toString();
             String first = insertReport(db, caregiver, "CAREGIVER");
             String second = insertReport(db, vet, "VETERINARIAN");
 
-            var flyway = Flyway.configure().dataSource(source).target("2").load();
-            flyway.migrate();
-            assertEquals(0, flyway.migrate().migrationsExecuted);
             assertEquals("CAREGIVER", typeOf(db, first));
             assertEquals("VETERINARIAN", typeOf(db, second));
             String unknown = insertReport(db, caregiver, null);

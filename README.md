@@ -28,7 +28,7 @@
 
 팀 규칙에 따라 기본 저장·조회는 Spring Data JPA를 사용합니다. 엔티티에는 실제 테이블의 키와 관계를 매핑합니다. 내 신고 목록은 Querydsl로 신고·선택 사유를 조인하고 상태로 필터링합니다. 접수일 내림차순, 같은 시각이면 신고 UUID 내림차순으로 페이지를 나눕니다. 목록과 전체 건수가 같은 신고자·필터 조건을 사용하고, 잘못된 필드명이나 타입은 컴파일할 때 확인할 수 있습니다.
 
-Flyway가 DB 스키마와 중복 방지용 고유 키를 관리하고 Hibernate는 매핑을 검증합니다. 테스트는 독립 SQL로 행·정렬·전체 건수를 조회해 API 결과와 비교합니다. [저장 방식 결정](docs/adr/post-report-persistence.md)
+팀 SQL이 DB 스키마와 중복 방지용 고유 키를 관리합니다. 앱은 `ddl-auto: none`으로 준비된 스키마를 사용합니다. 테스트는 독립 SQL로 행·정렬·전체 건수를 조회해 API 결과와 비교합니다. [저장 방식 결정](docs/adr/post-report-persistence.md)
 
 Board 응답에서 읽는 값은 요청한 게시글 ID와 작성자 ID입니다. 응답·게시글·작성자 DTO 각각에 `@JsonIgnoreProperties(ignoreUnknown = true)`를 적용해 Board가 다른 필드를 추가해도 읽을 수 있습니다. 게시글 ID가 요청 UUID와 다르거나 필수 작성자 UUID가 없거나 잘못되면 조회 실패로 처리합니다. [Board 응답 매핑](src/main/java/com/louiekury/moderation/report/adapter/out/http/BoardPostLookup.java)
 
@@ -36,14 +36,8 @@ Board 응답에서 읽는 값은 요청한 게시글 ID와 작성자 ID입니다
 
 JDK 17과 Gradle Wrapper 9.9.2를 사용합니다. 빌드에는 Spring Boot 4.1.2, Spring Cloud BOM 2025.1.4, springdoc 3.2.1을 지정했습니다. 실행 JAR는 `build/libs/moderation-service.jar`입니다. [빌드 설정](build.gradle) · [Wrapper 버전과 체크섬](gradle/wrapper/gradle-wrapper.properties)
 
-1. 빈 격리 MySQL에서는 아래 SQL로 데이터베이스를 만듭니다. 팀 원본과 같은 문자 집합·정렬 규칙을 지정하면 V1이 만드는 테이블에도 같은 기본값이 적용됩니다.
-
-   ```sql
-   CREATE DATABASE svc_moderation CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-   ```
-
-   앱을 처음 실행할 계정에는 이 DB의 Flyway 이력 테이블과 V1의 테이블·키·FK를 만들고 이력을 기록할 권한, V2~V6의 테이블 변경·생성, 임시 테이블 생성, 시드 삽입 권한이 필요합니다. 이미 팀 SQL로 초기화한 격리 복제본은 [기존 DB 확인 절차](#mysql과-flyway-확인)를 따릅니다.
-2. 현재 셸에 `MYSQL_URL`(DB명까지 포함한 JDBC URL), `MYSQL_USERNAME`, `MYSQL_PASSWORD`를 설정합니다. URL 예시는 `jdbc:mysql://127.0.0.1:3306/svc_moderation`입니다. 비밀번호는 로컬 비밀 관리 도구 등으로 환경에 주입합니다.
+1. [MySQL 준비 절차](#mysql-준비와-검증)에 따라 격리 MySQL에 신고 테이블과 기본 신고 사유를 준비합니다.
+2. 현재 셸에 `MYSQL_URL`(DB명까지 포함한 JDBC URL), `MYSQL_USERNAME`, `MYSQL_PASSWORD`를 설정합니다. URL 예시는 `jdbc:mysql://127.0.0.1:3306/svc_moderation`입니다. 앱은 준비된 스키마에 조회·쓰기 권한이 있는 계정으로 연결합니다. 비밀번호는 로컬 비밀 관리 도구 등으로 환경에 주입합니다. 기본 Board 주소를 바꿀 때는 `MODERATION_BOARD_BASE_URL`을 설정합니다.
 3. 저장소 루트에서 아래 명령을 실행합니다. 로컬 단독 기동에서는 Eureka를 끄고 `local` 프로필로 Swagger UI를 엽니다.
 
 **PowerShell**
@@ -72,21 +66,15 @@ EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 | `local`, `dev` | `/api/docs` | 활성 |
 | `prod`(다른 프로필과 함께 설정한 경우 포함) | 비활성 | 비활성 |
 
-## MySQL과 Flyway 확인
+## MySQL 준비와 검증
 
-**빈 DB.** 앱이 V1~V6을 순서대로 적용합니다. V1은 기본 스키마, V2는 신고자 유형 NULL 허용, V3·V4는 게시글 중복과 사유 선택 제약, V5는 멱등 결과 저장, V6는 누락된 POST 사유 시드입니다. `SELECT version, type, success FROM flyway_schema_history ORDER BY installed_rank;`로 성공 이력을 확인하고 다시 기동해 추가 적용 건수가 0인지 확인합니다. [마이그레이션 SQL](src/main/resources/db/migration)
+**새 격리 DB.** 팀 저장소에서 배포에 사용할 SQL 리비전을 확인합니다. `svc_moderation`에 `utf8mb4`와 `utf8mb4_0900_ai_ci`를 지정하고, `deploy-db/mysql/init/01_write.sql`과 `03_seed.sql`의 신고 스키마 구간을 차례로 실행합니다. [팀 DB SQL 저장소](https://github.com/louie-kury/docker-compose)
 
-**팀 SQL로 초기화한 격리 복제본.** 자동 baseline은 꺼져 있습니다. 기존 이력이 없으면 먼저 연결 대상을 확인하고, 네 테이블 각각의 `SHOW CREATE TABLE` 결과를 비교용 빈 DB에 V1까지만 적용한 결과와 대조합니다. 이때 `report.reporter_type`은 `NOT NULL`입니다. 열·타입·NULL·기본값, PK·유일 키·일반 인덱스, FK와 CHECK까지 확인합니다. 시드는 팀 원본 `../deploy/mysql/init/03_seed.sql`의 신고 스키마 부분과 대조하고, 비교용 행 수·키를 기록합니다. 테이블·제약이 다르면 차이를 기록하고 중단합니다.
+**기존 V1 팀 DB.** DB 담당자가 백업을 확보하고 신고 쓰기를 중지한 뒤, `deploy-db/mysql/migrations/moderation_post_report_upgrade.sql`을 첫 오류에서 멈추는 MySQL 배치 모드로 한 번 적용합니다. 기존 신고·사유 연결과 사유 상태의 보존을 확인합니다. `dev` 머지는 개발 서버 자동 배포를 시작하므로, 팀 DB 준비를 확인한 뒤 진행합니다.
 
-비교를 통과한 **전용 복제본에만** Flyway CLI의 `baseline`을 한 번 명시적으로 실행합니다. MySQL 지원 CLI를 준비하고 `FLYWAY_URL`·`FLYWAY_USER`·`FLYWAY_PASSWORD`를 복제본의 JDBC URL과 마이그레이션 계정으로 공급합니다. 실행 직전 URL·스키마를 재확인합니다.
+앱을 기동하기 전에 `SHOW CREATE TABLE`로 `report.reporter_type`의 NULL 허용과 `report.uk_report_post_once`, `report_reason_pick.uk_pick_report`, `report_submission_key.PRIMARY`의 정의를 확인합니다. 기본 POST 신고 사유 코드 5종도 확인합니다. 앱은 기동 시 세 키의 이름, 고유 제약, 컬럼 순서를 읽기 전용으로 확인하고 키가 없거나 정의가 다르면 기동을 중단합니다.
 
-```sh
-flyway -baselineVersion=1 baseline
-```
-
-앱을 기동해 V2~V6을 적용합니다. 버전 1의 `BASELINE`과 버전 2~6의 성공한 `SQL` 이력을 확인하고, Flyway `validate`와 재기동으로 재적용 0건을 확인합니다. 기존 신고·선택과 사유 이름·활성 상태를 대조합니다. V3은 사유가 0개 또는 여러 개인 기존 신고가 있으면 중단합니다. 이미 이력이 있는 DB는 이력을 먼저 검토합니다. 팀 `../deploy/mysql/init/04_grants.sql`의 DML 권한만으로는 이 마이그레이션을 실행할 수 없어 개발 DB에 적용할 권한과 경로를 별도로 확인해야 합니다.
-
-**로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 테스트는 고유한 임시 스키마를 생성하고 끝나면 삭제합니다.
+**로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 통합 테스트는 고유한 임시 스키마에 테스트용 SQL을 적용하고 끝나면 삭제합니다. [테스트 스키마](src/test/resources/db/moderation-test-schema.sql)
 
 ```powershell
 $env:MODERATION_TEST_MYSQL_PORT = Read-Host '테스트 전용 MySQL 포트'
@@ -94,7 +82,7 @@ $env:MODERATION_TEST_MYSQL_PASSWORD = Read-Host '테스트 전용 MySQL root 비
 .\gradlew.bat clean test bootJar
 ```
 
-**Docker MySQL 없이 실행할 때**는 다음 명령을 사용합니다. MySQL 마이그레이션·접수·앱 HTTP 통합 테스트는 건너뜁니다.
+**Docker MySQL 없이 실행할 때**는 다음 명령을 사용합니다. MySQL 스키마·접수·앱 HTTP 통합 테스트는 건너뜁니다.
 
 ```powershell
 Remove-Item Env:MODERATION_TEST_MYSQL_PORT, Env:MODERATION_TEST_MYSQL_PASSWORD -ErrorAction SilentlyContinue
