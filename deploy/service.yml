@@ -13,6 +13,7 @@ services:
       REDIS_HOST: "${DATA_SERVER_HOST:?}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?}"
       KAFKA_BOOTSTRAP_SERVERS: "${DATA_SERVER_HOST:?}:9092"
+      MODERATION_BOARD_BASE_URL: "${MODERATION_BOARD_BASE_URL:-http://board-service:8080}"
       EUREKA_SERVER_URL: "${EUREKA_SERVER_URL:-http://eureka:8761/eureka/}"
       EUREKA_INSTANCE_HOSTNAME: "${EUREKA_INSTANCE_HOSTNAME:-moderation-service}"
     networks: [app]
