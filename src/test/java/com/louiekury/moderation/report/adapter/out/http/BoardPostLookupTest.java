@@ -42,7 +42,7 @@ class BoardPostLookupTest {
     }
 
     @Test
-    void readsAuthorMemberIdFromPublicDetailForTheRequestedPost() {
+    void readsAuthorMemberUuidFromPublicDetailForTheRequestedPost() {
         respond(200, detail(POST, AUTHOR.toString()));
         assertEquals(Optional.of(AUTHOR), lookup.findAuthor(POST));
     }
@@ -142,7 +142,7 @@ class BoardPostLookupTest {
 
     private static String detail(UUID post, String author) {
         return """
-            {"status":200,"data":{"postId":"%s","author":{"memberId":"%s"},"content":"%s"}}
+            {"status":200,"data":{"postUuid":"%s","author":{"memberUuid":"%s"},"content":"%s"}}
             """.formatted(post, author, PRIVATE_CONTENT);
     }
 }
