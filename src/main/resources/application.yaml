@@ -43,10 +43,6 @@ management:
       probes:
         enabled: true
 
-moderation:
-  board:
-    base-url: ${MODERATION_BOARD_BASE_URL:http://board-service:8080}
-
 eureka:
   client:
     enabled: ${EUREKA_ENABLED:true}
