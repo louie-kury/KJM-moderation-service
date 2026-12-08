@@ -47,14 +47,14 @@ public class BoardPostLookup implements PostAuthorLookup {
 
     private static UUID readAuthor(BoardResponse response, UUID postId) {
         if (response == null || response.data() == null
-            || !postId.toString().equalsIgnoreCase(response.data().postId())
-            || response.data().author() == null || response.data().author().memberId() == null) {
+            || !postId.toString().equalsIgnoreCase(response.data().postUuid())
+            || response.data().author() == null || response.data().author().memberUuid() == null) {
             throw unavailable();
         }
-        String memberId = response.data().author().memberId();
+        String memberUuid = response.data().author().memberUuid();
         try {
-            UUID author = UUID.fromString(memberId);
-            if (!author.toString().equalsIgnoreCase(memberId)) {
+            UUID author = UUID.fromString(memberUuid);
+            if (!author.toString().equalsIgnoreCase(memberUuid)) {
                 throw unavailable();
             }
             return author;
@@ -71,8 +71,8 @@ public class BoardPostLookup implements PostAuthorLookup {
     private record BoardResponse(Post data) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record Post(String postId, Author author) {}
+    private record Post(String postUuid, Author author) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record Author(String memberId) {}
+    private record Author(String memberUuid) {}
 }

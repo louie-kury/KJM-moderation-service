@@ -30,7 +30,7 @@ V2를 적용한 `svc_moderation.report`는 검증된 `reporter_uuid`를 필수�
 
 | V1·팀 원본 제약 | 3단계 구현과 후속 범위 |
 | --- | --- |
-| `svc_moderation.report`는 숫자 PK, 외부 `uuid` UNIQUE, 신고자·대상 유형/ID·상태·본문/접수시각 필수, 운영자·메모·검토시각 nullable이다. 본문은 `VARCHAR(2000)`이다. 대상·신고자·검토자에 서비스 간 FK가 없다. | 검증한 계정 UUID와 Board 공개 상세의 `data.author.memberId`를 비교한다. 자기 신고는 400, 신규 대상 404는 404, 조회 장애는 503이고 실패한 요청은 저장하지 않는다. 회원 맥락과 운영 결과는 후속 단계다. |
+| `svc_moderation.report`는 숫자 PK, 외부 `uuid` UNIQUE, 신고자·대상 유형/ID·상태·본문/접수시각 필수, 운영자·메모·검토시각 nullable이다. 본문은 `VARCHAR(2000)`이다. 대상·신고자·검토자에 서비스 간 FK가 없다. | Board 공개 상세의 `data.postUuid`가 요청한 게시글 UUID와 일치하는지 확인하고, `data.author.memberUuid`를 검증한 신고자 계정 UUID와 비교한다. 자기 신고는 400, 신규 대상 404는 404, 조회 장애는 503이고 실패한 요청은 저장하지 않는다. 회원 맥락과 운영 결과는 후속 단계다. |
 | `report_reason`에는 UUID와 `(target_type, code)`의 UNIQUE가 있다. `report_reason_pick`의 FK 2개와 `(report_id, report_reason_id)` UNIQUE는 존재와 동일 조합만 보장한다. | V3이 기존 신고의 사유 개수를 점검하고 V4가 `report_id`에 UNIQUE를 적용한다. 접수 트랜잭션이 활성 POST 사유 한 개를 선택하며, V6은 기존 이름·활성 상태를 보존하고 누락된 코드만 채운다. |
 | `report`의 대상·신고자 인덱스는 일반 인덱스다. 중복 유일 키, 맥락 게시글, 멱등 결과는 원본에 없다. | V3은 POST 전용 생성 열과 신고자 UUID에 UNIQUE를 적용한다. V5는 `POST /api/reports` 전용 멱등 키를 계정별로 저장한다. 신고·사유 선택·성공 키는 같은 트랜잭션에서 커밋한다. |
 | `vet_query.q_report`는 `report_uuid` PK, 상태·대상 유형·접수일 큐 인덱스와 신고자/대상 인덱스가 있다. `reason_codes`는 표시용이며 신고자 UUID/type을 포함한다. `outbox`는 `event_id` UNIQUE와 미발행 조회 인덱스를 제공한다. | `q_report`에는 본문·사유 이름·맥락·삭제 판정이 없다. 3단계 본인 내역은 원본 저장소를 읽는다. 운영 큐 사용 시 권한·동기화·지연을 합의한다. 완료 이벤트의 생성·발행·재처리·소비자 중복 처리는 별도 계약으로 정한다. |
