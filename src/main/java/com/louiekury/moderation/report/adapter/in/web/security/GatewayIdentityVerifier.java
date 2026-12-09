@@ -7,7 +7,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -15,6 +14,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
+import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
 final class GatewayIdentityVerifier {
@@ -33,32 +33,67 @@ final class GatewayIdentityVerifier {
         return decoder != null;
     }
 
-    Optional<UUID> verify(String accountId, String token) {
-        if (decoder == null || accountId == null || token == null || token.isBlank()) {
-            return Optional.empty();
+    Verification verify(String accountId, String token) {
+        if (accountId == null) {
+            return failed(FailedCheck.ACCOUNT_HEADER_MISSING);
         }
-
+        if (token == null) {
+            return failed(FailedCheck.INTERNAL_TOKEN_HEADER_MISSING);
+        }
+        if (token.isBlank()) {
+            return failed(FailedCheck.TOKEN_READ_OR_SIGNATURE_INVALID);
+        }
+        UUID accountUuid;
         try {
-            UUID accountUuid = UUID.fromString(accountId);
-            if (!accountUuid.toString().equalsIgnoreCase(accountId)) {
-                return Optional.empty();
-            }
-
+            accountUuid = UUID.fromString(accountId);
+        } catch (IllegalArgumentException invalidAccount) {
+            return failed(FailedCheck.TOKEN_ACCOUNT_INVALID);
+        }
+        if (!accountUuid.toString().equalsIgnoreCase(accountId)) {
+            return failed(FailedCheck.TOKEN_ACCOUNT_INVALID);
+        }
+        try {
             Jwt jwt = decoder.decode(token);
             // Nimbus can normalize an audience string and truncate or overflow NumericDate values.
             var claims = SignedJWT.parse(jwt.getTokenValue()).getPayload().toJSONObject();
-            if (claims == null || !"gateway".equals(claims.get(JwtClaimNames.ISS))
-                || !List.of("moderation-service").equals(claims.get(JwtClaimNames.AUD))
-                || !accountId.equals(claims.get(JwtClaimNames.SUB)) || !accountId.equals(claims.get("accountId"))
-                || !(claims.get(JwtClaimNames.JTI) instanceof String tokenId)
-                || !UUID.fromString(tokenId).toString().equalsIgnoreCase(tokenId)
-                || !matchesEpochSecond(claims.get(JwtClaimNames.IAT), jwt.getIssuedAt())
-                || !matchesEpochSecond(claims.get(JwtClaimNames.EXP), jwt.getExpiresAt()) || !isWithinLifetime(jwt)) {
-                return Optional.empty();
+            if (claims == null) {
+                return failed(FailedCheck.TOKEN_READ_OR_SIGNATURE_INVALID);
             }
-            return Optional.of(accountUuid);
+            if (!"gateway".equals(claims.get(JwtClaimNames.ISS))) {
+                return failed(FailedCheck.TOKEN_ISSUER_INVALID);
+            }
+            if (!List.of("moderation-service").equals(claims.get(JwtClaimNames.AUD))) {
+                return failed(FailedCheck.TOKEN_AUDIENCE_INVALID);
+            }
+            if (!accountId.equals(claims.get(JwtClaimNames.SUB)) || !accountId.equals(claims.get("accountId"))) {
+                return failed(FailedCheck.TOKEN_ACCOUNT_INVALID);
+            }
+            if (!(claims.get(JwtClaimNames.JTI) instanceof String tokenId)
+                || !UUID.fromString(tokenId).toString().equalsIgnoreCase(tokenId)) {
+                return failed(FailedCheck.TOKEN_READ_OR_SIGNATURE_INVALID);
+            }
+            Instant issuedAt = jwt.getIssuedAt();
+            if (!matchesEpochSecond(claims.get(JwtClaimNames.IAT), issuedAt)) {
+                return failed(FailedCheck.TOKEN_ISSUED_AT_INVALID);
+            }
+            Instant expiresAt = jwt.getExpiresAt();
+            if (!matchesEpochSecond(claims.get(JwtClaimNames.EXP), expiresAt)) {
+                return failed(FailedCheck.TOKEN_EXPIRY_INVALID);
+            }
+            Instant now = clock.instant();
+            if (issuedAt.isAfter(now.plus(ISSUED_AT_SKEW))) {
+                return failed(FailedCheck.TOKEN_ISSUED_AT_INVALID);
+            }
+            if (!expiresAt.isAfter(now) || !expiresAt.isAfter(issuedAt)
+                || Duration.between(issuedAt, expiresAt).compareTo(MAX_TOKEN_LIFETIME) > 0) {
+                return failed(FailedCheck.TOKEN_EXPIRY_INVALID);
+            }
+            return new Verification(accountUuid, null);
+        } catch (JwtValidationException invalidTime) {
+            // The decoder only runs the timestamp validator after constructing the JWT.
+            return failed(FailedCheck.TOKEN_TIME_INVALID);
         } catch (JwtException | IllegalArgumentException | ParseException invalidToken) {
-            return Optional.empty();
+            return failed(FailedCheck.TOKEN_READ_OR_SIGNATURE_INVALID);
         }
     }
 
@@ -66,13 +101,8 @@ final class GatewayIdentityVerifier {
         return raw instanceof Long epochSecond && timestamp != null && epochSecond == timestamp.getEpochSecond();
     }
 
-    private boolean isWithinLifetime(Jwt jwt) {
-        Instant issuedAt = jwt.getIssuedAt();
-        Instant expiresAt = jwt.getExpiresAt();
-        Instant now = clock.instant();
-        return issuedAt != null && expiresAt != null && !issuedAt.isAfter(now.plus(ISSUED_AT_SKEW))
-            && expiresAt.isAfter(now) && expiresAt.isAfter(issuedAt)
-            && Duration.between(issuedAt, expiresAt).compareTo(MAX_TOKEN_LIFETIME) <= 0;
+    private static Verification failed(FailedCheck failure) {
+        return new Verification(null, failure);
     }
 
     private static NimbusJwtDecoder newDecoder(String secret, Clock clock) {
@@ -101,4 +131,20 @@ final class GatewayIdentityVerifier {
         decoder.setJwtValidator(timestamps);
         return decoder;
     }
+
+    enum FailedCheck {
+        ACCOUNT_HEADER_MISSING,
+        ACCOUNT_HEADER_DUPLICATE,
+        INTERNAL_TOKEN_HEADER_MISSING,
+        INTERNAL_TOKEN_HEADER_DUPLICATE,
+        TOKEN_READ_OR_SIGNATURE_INVALID,
+        TOKEN_ISSUER_INVALID,
+        TOKEN_AUDIENCE_INVALID,
+        TOKEN_ACCOUNT_INVALID,
+        TOKEN_TIME_INVALID,
+        TOKEN_ISSUED_AT_INVALID,
+        TOKEN_EXPIRY_INVALID
+    }
+
+    record Verification(UUID account, FailedCheck failure) {}
 }
