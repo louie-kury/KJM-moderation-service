@@ -50,6 +50,7 @@ eureka:
     service-url:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
   instance:
+    instance-id: ${spring.cloud.client.hostname}:${spring.application.name}
     prefer-ip-address: ${EUREKA_INSTANCE_PREFER_IP_ADDRESS:false}
     hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
 
