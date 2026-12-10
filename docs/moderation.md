@@ -1,0 +1,51 @@
+# COM-02 신고 정책과 데이터 모델
+
+3단계에서 구현한 POST 대상 신고 계약과 후속 단계의 제품 정책을 정리한다. PRD의 확정 정책은 제품 동작을, API 초안은 제안된 HTTP 표현을 설명한다. D08은 입력·정렬·조치 등 남은 정책을, D18은 저장소 필드·키·조회 구조를 추적한다. Q16은 신고 흐름과 신고자 보호를, Q06은 타인 자원에 대한 접근 통제를 검증하는 기준이다. [PRD §6.7·6.10·8·12·14](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/prd.md#67-커뮤니티--com)
+
+## 제품 정책
+
+- 로그인한 사용자는 게시글에서 글이나 작성자를, 댓글 메뉴에서 댓글·대댓글을 신고한다. 사유 하나와 최대 2,000자의 상세 내용이 필수다. 초기 사유는 욕설·비방, 음란물, 광고·도배, 개인정보 노출, 기타다. 중지된 사유는 신규 선택에서 숨기고 기존 내역에 보존한다.
+- 본인의 글·댓글·계정 신고를 거부한다. 같은 계정은 같은 게시글을 기간에 관계없이 한 번만 신고할 수 있다. 같은 신고자의 같은 댓글 신고도 한 건이다. 회원 신고는 신고자·대상 회원·관련 게시글 조합당 한 건이다. 접수된 신고는 신고자가 수정·취소할 수 없다.
+- 대상자 및 공개 프로필·댓글에 신고자 정보를 노출하지 않는다. 신고자는 본인이 제출한 대상·사유·내용·접수일·처리 상태를 본다. 운영자는 접수 → 검토 중 → 처리 완료를 관리하고 조치 여부와 선택 메모를 기록한다. 신고자에게는 검토 완료만 알리고, 조치 결과·메모·운영자 ID는 본인 내역과 알림에서 제외한다.
+- 대상이 삭제돼도 신고 내역은 유지한다. 운영자는 현재 저장된 콘텐츠로 검토하며 소프트 삭제된 본문은 운영자만 볼 수 있다. 접수 당시 콘텐츠 사본은 저장하지 않는다. 접수 자체로 숨기지 않으며 운영자가 숨김을 적용하면 일반 사용자의 직접 URL·댓글·첨부 접근도 차단한다.
+
+## 3단계 게시글 신고 API
+
+세 API 모두 인증이 필요하다. 아래는 컨트롤러 경로이며 Gateway에서는 앞에 `/moderation-service`가 붙는다. 계정 UUID는 Gateway가 전달한 내부 토큰과 신원 헤더를 검증해 얻는다. 세 API 모두 검증 키 미설정은 503, 잘못된 신원은 401을 반환한다. [API 공통 계약](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/README.md#공통-계약) · [신고 사유 조회와 접수 API](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/community.md#L518-L575)
+
+| API | 입력과 성공 결과 | 주요 실패 |
+| --- | --- | --- |
+| `GET /api/report-reasons` | `targetType=POST` 필수. POST 활성 사유 코드·이름을 200으로 반환한다. | 400 `INVALID_TARGET_TYPE` |
+| `POST /api/reports` | `Content-Type: application/json`, `Idempotency-Key`와 `targetType=POST`, 게시글 UUID인 `targetId`, `reasonCode`, `content`를 받는다. `contextPostId`는 생략 또는 null이다. 201 응답에는 `reportId`, `receivedAt`을 담는다. | 400 `INVALID_REPORT_REASON`·`SELF_REPORT_NOT_ALLOWED`, 404 `NOT_FOUND`, 409 `REPORT_ALREADY_EXISTS`·`IDEMPOTENCY_CONFLICT`, 본문이 있는데 Content-Type이 없거나 미지원이면 415 `VALIDATION_ERROR` (`{code,message}`), Board 장애는 503 |
+| `GET /api/reports/me` | 본인의 이력 페이지를 200으로 반환한다. 기본 10개·최대 50개이며 상태와 `targetType=POST` 필터를 함께 쓸 수 있다. | 잘못된 필터는 400 `VALIDATION_ERROR` |
+
+- 신고 상태는 API 응답·목록 필터와 DB에서 접수 `RECEIVED`, 검토 중 `IN_PROGRESS`, 처리 완료 `COMPLETED`를 사용한다. 예를 들어 `GET /api/reports/me?status=IN_PROGRESS`는 검토 중인 신고를 조회한다. [본인 신고 내역 요청·응답 예시](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/community.md#L577-L614) · [공통 문서 PR #52](https://github.com/louie-kury/louie-kury-document/pull/52)
+- 접수 대상 유형은 `POST`다. 사유 코드 `ABUSE`·`SEXUAL_CONTENT`·`SPAM`·`PERSONAL_INFORMATION`·`OTHER` 중 해당 POST 사유가 활성인지 검사한다. 본문은 원문을 보존하며 공백 단독 및 유니코드 코드 포인트 2,000개 초과 입력을 거부한다.
+- 내역은 신고자 계정 UUID와 POST 유형으로 행과 집계를 제한하고 접수일·공개 신고 ID 내림차순으로 정렬한다. `contextPostId`는 null이고 현재 삭제 확인 경로가 없어 `targetDeleted`는 false(삭제 미확인)다. 링크 클릭 시 Board 404 안내는 ‘현재 볼 수 없는 게시글입니다’, 타임아웃·5xx는 재시도 안내가 프론트 계약이다. 회원·댓글 신고는 4단계다.
+- 2026-12-06 확정한 3단계 게시글 신고 정책에 따라 `POST /api/reports`는 `Idempotency-Key`가 필수다. 같은 사용자·메서드·경로에서 DB에 UTC로 기록한 `report.created_at`과 접수증 `receivedAt`을 기준으로 24시간 미만이면 같은 키·같은 입력에 최초 접수증을 반환한다. 이 기간에 같은 키의 입력을 바꾸면 409 `IDEMPOTENCY_CONFLICT`다. 재전송은 기한을 연장하지 않는다. 정확히 24시간이 지난 시점부터 접수증 재전송이 끝나며, 기존 신고와 집계는 본인 내역에 유지된다. 같은 글의 재접수는 만료 뒤에도 기존 키·새 키 모두 409 `REPORT_ALREADY_EXISTS`다. 다른 키로 같은 글을 다시 제출하면 만료 전에도 동일한 업무 중복이다. 입력 비교에는 게시글 UUID·사유 코드·원문 본문을 사용한다. 성공 응답은 접수증 본문을 반환하며 별도 `Location` 헤더는 발급하지 않는다.
+
+## 원본 ERD가 보장하는 제약
+
+V2를 적용한 `svc_moderation.report`는 검증된 `reporter_uuid`를 필수로 유지하며, 서버에서 유형을 확인할 수 없으면 `reporter_type`에 NULL을 저장하고 값이 있으면 기존 CHECK의 `CAREGIVER`·`VETERINARIAN`만 허용한다. [V2 마이그레이션](../src/main/resources/db/migration/V2__allow_unknown_reporter_type.sql)
+
+| V1·팀 원본 제약 | 3단계 구현과 후속 범위 |
+| --- | --- |
+| `svc_moderation.report`는 숫자 PK, 외부 `uuid` UNIQUE, 신고자·대상 유형/ID·상태·본문/접수시각 필수, 운영자·메모·검토시각 nullable이다. 본문은 `VARCHAR(2000)`이다. 대상·신고자·검토자에 서비스 간 FK가 없다. | Board 공개 상세의 `data.postUuid`가 요청한 게시글 UUID와 일치하는지 확인하고, `data.author.memberUuid`를 검증한 신고자 계정 UUID와 비교한다. 자기 신고는 400, 신규 대상 404는 404, 조회 장애는 503이고 실패한 요청은 저장하지 않는다. 회원 맥락과 운영 결과는 후속 단계다. |
+| `report_reason`에는 UUID와 `(target_type, code)`의 UNIQUE가 있다. `report_reason_pick`의 FK 2개와 `(report_id, report_reason_id)` UNIQUE는 존재와 동일 조합만 보장한다. | V3이 기존 신고의 사유 개수를 점검하고 V4가 `report_id`에 UNIQUE를 적용한다. 접수 트랜잭션이 활성 POST 사유 한 개를 선택하며, V6은 기존 이름·활성 상태를 보존하고 누락된 코드만 채운다. |
+| `report`의 대상·신고자 인덱스는 일반 인덱스다. 중복 유일 키, 맥락 게시글, 멱등 결과는 원본에 없다. | V3은 POST 전용 생성 열과 신고자 UUID에 UNIQUE를 적용한다. V5는 `POST /api/reports` 전용 멱등 키를 계정별로 저장한다. 신고·사유 선택·성공 키는 같은 트랜잭션에서 커밋한다. |
+| `vet_query.q_report`는 `report_uuid` PK, 상태·대상 유형·접수일 큐 인덱스와 신고자/대상 인덱스가 있다. `reason_codes`는 표시용이며 신고자 UUID/type을 포함한다. `outbox`는 `event_id` UNIQUE와 미발행 조회 인덱스를 제공한다. | `q_report`에는 본문·사유 이름·맥락·삭제 판정이 없다. 3단계 본인 내역은 원본 저장소를 읽는다. 운영 큐 사용 시 권한·동기화·지연을 합의한다. 완료 이벤트의 생성·발행·재처리·소비자 중복 처리는 별도 계약으로 정한다. |
+
+[원본 ERD](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/svc_moderation.md) · [신고 조회 모델](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/vet_query.md#vet_queryq_report)
+
+팀 개발 SQL을 대조할 때는 `deploy/mysql/init/01_write.sql`의 `USE svc_moderation` 절을 읽는다. 해당 파일에는 ERD 표에 생략된 CHECK가 있다. 신고자 유형은 `CAREGIVER`·`VETERINARIAN`, 대상 유형은 두 회원 유형과 `POST`·`COMMENT`다. 공개 API 초안의 `MEMBER`와 DB의 두 회원 유형을 어떻게 대응시킬지는 미정이다. DB의 상태 CHECK는 위 API 상태 세 값과 일치한다. `03_seed.sql`의 사유 두 건은 POST 샘플이며 `02_read.sql`의 신고 큐 컬럼과 인덱스는 조회 ERD와 일치한다. 기존 개발 DB에 실제 적용된 스키마·권한·데이터는 기동 단계에서 확인한다.
+
+## 공통 API·ERD 변경 후보
+
+각 행은 팀 합의 대기 상태다. 원본 절·현재 계약과 제안의 차이를 검증하고 팀 합의 후 공통 문서 저장소의 별도 PR로 반영한다. 해당 PR과 합의 결과를 이 문서에 연결한다.
+
+| 원본 절과 현재 계약 | 제안 | 영향 서비스와 검증 |
+| --- | --- | --- |
+| 신고 ERD `report`·`report_reason_pick`, 커뮤니티 API §처리 규칙. 단일 사유·업무 중복·회원 신고 맥락 보존은 원본 제약에 없다. 회원 신고 대상 유형의 API·DB 표현이 다르다. | 3단계에 적용한 단일 사유·게시글 중복 키·멱등 저장 구조를 공통 ERD와 대조하고, 회원 맥락·운영 결과는 후속 단계에서 정한다. | Moderation·DB·조회 모델·Frontend에서 기존 데이터, 동시 중복, 맥락별 접수와 상태 표시를 검증한다. |
+| 공통 API §생성 재시도와 부분 실패, 신고 POST. 접수증과 키 충돌 응답이 제안돼 있다. | 게시글 신고의 24시간 재전송 기한을 공통 문서에 반영하고, 현재 구현의 키 경합·입력 비교·201 응답을 프론트와 공통 계약에 맞춘다. | Moderation·Gateway·Frontend에서 같은 키의 응답 유실 후 재전송, 다른 입력 충돌, 별도 키 중복을 검증한다. |
+| 커뮤니티 API §처리 규칙. 실제 게시글 접근·작성자·삭제 확인 및 댓글 조회·권한 전달 계약을 정해야 한다. | 대상 소유 서비스의 조회 범위와 장애 처리, 신고자 유형·운영 권한의 신뢰 가능한 출처를 합의한다. | Moderation·Board·댓글 소유 서비스·Auth·Gateway에서 자기 신고, 불일치 맥락, 삭제·숨김·부재·연동 장애를 검증한다. |
+| 커뮤니티 API §처리 규칙, `vet_query.q_report`, 알림 API §생성·조회·읽음 처리. 운영 결과·완료 알림 전달과 큐 동기화 구조가 미정이다. | 운영자 API·인가, 숨김 동기화, 완료 이벤트와 재처리의 역할을 정한다. | Moderation·Board·Media·Notification·Frontend에서 숨김 콘텐츠 접근, 이벤트 재전달, 신고자만 수신, 메모 비노출을 검증한다. [알림 명세](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/notifications.md) |
