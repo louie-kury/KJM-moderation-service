@@ -25,6 +25,9 @@ class ReportSchemaStartupIntegrationTest {
         "report|uk_report_post_once|ALTER TABLE report DROP INDEX uk_report_post_once|누락",
         "report|uk_report_post_once|ALTER TABLE report DROP INDEX uk_report_post_once, "
             + "ADD INDEX uk_report_post_once (reporter_uuid, reported_post_uuid)|고유성 누락",
+        "report|uk_report_member_once|ALTER TABLE report DROP INDEX uk_report_member_once|누락",
+        "report|uk_report_member_once|ALTER TABLE report DROP INDEX uk_report_member_once, "
+            + "ADD UNIQUE INDEX uk_report_member_once (reporter_uuid, member_context_key, reported_member_uuid)|복합 키 불일치",
         "report_reason_pick|uk_pick_report|ALTER TABLE report_reason_pick DROP INDEX uk_pick_report|누락",
         "report_submission_key|PRIMARY|ALTER TABLE report_submission_key DROP PRIMARY KEY, "
             + "ADD PRIMARY KEY (reporter_uuid)|복합 키 불일치"

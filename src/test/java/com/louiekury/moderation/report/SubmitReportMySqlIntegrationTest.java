@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 import com.louiekury.moderation.ModerationApplication;
 import com.louiekury.moderation.ModerationTestSchema;
 import com.louiekury.moderation.report.application.port.in.ReportReceipt;
+import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto;
+import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto.TargetType;
 import com.louiekury.moderation.report.application.port.out.PostAuthorLookup;
 import com.louiekury.moderation.report.application.service.command.SubmitReportService;
 import com.louiekury.moderation.report.domain.ReportException;
@@ -122,8 +124,8 @@ class SubmitReportMySqlIntegrationTest {
         var b = UUID.randomUUID();
         var post = publicPost();
         var first = submit(a, post, "key");
-        assertCode("IDEMPOTENCY_CONFLICT", () -> reports.submit(a, post, "ABUSE", "상세", "key"));
-        assertCode("IDEMPOTENCY_CONFLICT", () -> reports.submit(a, post, "SPAM", "변경", "key"));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> reports.submit(new SubmitReportRequestDto(a, post, null, "ABUSE", "상세", "key", TargetType.POST)));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> reports.submit(new SubmitReportRequestDto(a, post, null, "SPAM", "변경", "key", TargetType.POST)));
         assertCode("IDEMPOTENCY_CONFLICT", () -> submit(a, publicPost(), "key"));
         assertCode("REPORT_ALREADY_EXISTS", () -> submit(a, post, "new-key"));
         var second = submit(b, post, "key");
@@ -286,8 +288,8 @@ class SubmitReportMySqlIntegrationTest {
         when(board.findAuthor(post)).thenThrow(new IllegalStateException("fixture outage"));
         assertCode("SERVICE_UNAVAILABLE", () -> submit(reporter, post, "reuse"));
         var available = publicPost();
-        assertCode("INVALID_REPORT_REASON", () -> reports.submit(reporter, available, "UNDEFINED", "상세", "reuse"));
-        assertCode("VALIDATION_ERROR", () -> reports.submit(reporter, available, "SPAM", "  ", "reuse"));
+        assertCode("INVALID_REPORT_REASON", () -> reports.submit(new SubmitReportRequestDto(reporter, available, null, "UNDEFINED", "상세", "reuse", TargetType.POST)));
+        assertCode("VALIDATION_ERROR", () -> reports.submit(new SubmitReportRequestDto(reporter, available, null, "SPAM", "  ", "reuse", TargetType.POST)));
         assertCode("VALIDATION_ERROR", () -> submit(reporter, available, null));
         assertStored(reporter, 0, 0);
         submit(reporter, available, "reuse");
@@ -298,7 +300,7 @@ class SubmitReportMySqlIntegrationTest {
 
     private Attempt attempt(UUID reporter, UUID post, String content, String key) {
         try {
-            return new Attempt(reports.submit(reporter, post, "SPAM", content, key), "OK");
+            return new Attempt(reports.submit(new SubmitReportRequestDto(reporter, post, null, "SPAM", content, key, TargetType.POST)), "OK");
         } catch (ReportException failure) {
             return new Attempt(null, failure.code());
         }
@@ -311,7 +313,7 @@ class SubmitReportMySqlIntegrationTest {
     }
 
     private ReportReceipt submit(UUID reporter, UUID post, String key) {
-        return reports.submit(reporter, post, "SPAM", "상세", key);
+        return reports.submit(new SubmitReportRequestDto(reporter, post, null, "SPAM", "상세", key, TargetType.POST));
     }
 
     private static void assertCode(String expected, Executable action) {

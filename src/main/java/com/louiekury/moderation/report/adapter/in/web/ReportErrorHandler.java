@@ -33,7 +33,7 @@ class ReportErrorHandler {
         HttpStatus status = switch (failure.code()) {
             case "VALIDATION_ERROR", "INVALID_REPORT_REASON", "SELF_REPORT_NOT_ALLOWED" -> HttpStatus.BAD_REQUEST;
             case "REPORT_ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT" -> HttpStatus.CONFLICT;
-            case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
+            case "NOT_FOUND", "MEMBER_NOT_FOUND", "MEMBER_WITHDRAWN" -> HttpStatus.NOT_FOUND;
             case "SERVICE_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };

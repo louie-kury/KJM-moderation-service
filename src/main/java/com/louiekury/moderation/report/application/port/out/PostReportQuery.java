@@ -6,9 +6,9 @@ import java.util.List;
 import java.util.UUID;
 
 public interface PostReportQuery {
-    List<Reason> activeReasons();
+    List<Reason> activeReasons(String targetType);
 
-    List<Entry> history(UUID reporter, String status, long offset, int size);
+    List<Entry> history(UUID reporter, String status, String targetType, long offset, int size);
 
-    long count(UUID reporter, String status);
+    long count(UUID reporter, String status, String targetType);
 }

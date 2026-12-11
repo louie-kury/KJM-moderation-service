@@ -13,6 +13,8 @@ public class ModerationSchemaConfiguration {
     InitializingBean verifyModerationSchema(JdbcTemplate jdbc) {
         return () -> {
             requireUniqueKey(jdbc, "report", "uk_report_post_once", List.of("reporter_uuid", "reported_post_uuid"));
+            requireUniqueKey(jdbc, "report", "uk_report_member_once",
+                List.of("reporter_uuid", "reported_member_uuid", "member_context_key"));
             requireUniqueKey(jdbc, "report_reason_pick", "uk_pick_report", List.of("report_id"));
             requireUniqueKey(jdbc, "report_submission_key", "PRIMARY", List.of("reporter_uuid", "key_digest"));
         };
