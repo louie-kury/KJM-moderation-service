@@ -21,6 +21,8 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
 moderation:
+  member:
+    base-url: ${MODERATION_MEMBER_BASE_URL:lb://member-service}
   board:
     base-url: ${MODERATION_BOARD_BASE_URL:http://board-service:8080}
 

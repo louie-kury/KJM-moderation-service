@@ -17,6 +17,8 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class JpaPostReportQuery implements PostReportQuery {
+    private static final List<String> MEMBER_TYPES = List.of("CAREGIVER", "VETERINARIAN");
+
     private final ReportReasonRepository reasons;
     private final JPAQueryFactory query;
 
@@ -26,37 +28,46 @@ public class JpaPostReportQuery implements PostReportQuery {
     }
 
     @Override
-    public List<Reason> activeReasons() {
-        return reasons.findByTargetTypeAndActiveTrueOrderByIdAsc("POST").stream()
+    public List<Reason> activeReasons(String targetType) {
+        return reasons.findByTargetTypeAndActiveTrueOrderByIdAsc(targetType).stream()
                 .map(reason -> new Reason(reason.getCode(), reason.getName()))
                 .toList();
     }
 
     @Override
-    public long count(UUID reporter, String status) {
+    public long count(UUID reporter, String status, String targetType) {
         return query.select(reportEntity.id.count()).from(reportEntity)
-                .where(ownedPosts(reporter, status)).fetchOne();
+                .where(ownedReports(reporter, status, targetType)).fetchOne();
     }
 
     @Override
-    public List<Entry> history(UUID reporter, String status, long offset, int size) {
-        return query.select(reportEntity.uuid, reportEntity.targetUuid, reportReasonEntity.code, reportReasonEntity.name,
-                        reportEntity.content, reportEntity.status, reportEntity.createdAt)
+    public List<Entry> history(UUID reporter, String status, String targetType, long offset, int size) {
+        return query.select(reportEntity.uuid, reportEntity.targetUuid, reportEntity.targetType,
+                        reportReasonEntity.code, reportReasonEntity.name, reportEntity.content, reportEntity.status,
+                        reportEntity.createdAt, reportEntity.contextPostUuid)
                 .from(reportEntity)
                 .leftJoin(reportReasonPickEntity).on(reportReasonPickEntity.report.eq(reportEntity))
                 .leftJoin(reportReasonPickEntity.reason, reportReasonEntity)
-                .where(ownedPosts(reporter, status))
+                .where(ownedReports(reporter, status, targetType))
                 .orderBy(reportEntity.createdAt.desc(), reportEntity.uuid.desc())
                 .offset(offset).limit(size)
                 .fetch().stream()
-                .map(row -> new Entry(row.get(reportEntity.uuid), "POST", row.get(reportEntity.targetUuid), false, null,
-                        row.get(reportReasonEntity.code), row.get(reportReasonEntity.name), row.get(reportEntity.content),
-                        row.get(reportEntity.status), row.get(reportEntity.createdAt).toInstant(ZoneOffset.UTC)))
+                .map(row -> {
+                    boolean member = MEMBER_TYPES.contains(row.get(reportEntity.targetType));
+                    return new Entry(row.get(reportEntity.uuid), member ? "MEMBER" : "POST",
+                        row.get(reportEntity.targetUuid), false, null, row.get(reportReasonEntity.code),
+                        row.get(reportReasonEntity.name), row.get(reportEntity.content), row.get(reportEntity.status),
+                        row.get(reportEntity.createdAt).toInstant(ZoneOffset.UTC),
+                        member ? row.get(reportEntity.contextPostUuid) : null);
+                })
                 .toList();
     }
 
-    private static BooleanExpression ownedPosts(UUID reporter, String status) {
-        var ownedPosts = reportEntity.reporterUuid.eq(reporter.toString()).and(reportEntity.targetType.eq("POST"));
-        return status == null ? ownedPosts : ownedPosts.and(reportEntity.status.eq(status));
+    private static BooleanExpression ownedReports(UUID reporter, String status, String targetType) {
+        var posts = reportEntity.targetType.eq("POST");
+        var members = reportEntity.targetType.in(MEMBER_TYPES);
+        var visibleTypes = "MEMBER".equals(targetType) ? members : posts;
+        var owned = reportEntity.reporterUuid.eq(reporter.toString()).and(visibleTypes);
+        return status == null ? owned : owned.and(reportEntity.status.eq(status));
     }
 }
