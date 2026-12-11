@@ -2,23 +2,33 @@ package com.louiekury.moderation.report.adapter.in.web;
 
 import com.louiekury.moderation.report.application.port.in.ReadPostReports;
 import com.louiekury.moderation.report.domain.ReportException;
+import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto;
+import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto.TargetType;
+import com.louiekury.moderation.report.application.port.in.ReportReceipt;
+import java.util.List;
 import java.util.UUID;
 
 final class ReportVoMapper {
     private ReportVoMapper() {}
 
-    static UUID postId(ReportController.ReportWrite body) {
-        if (!"POST".equals(body.targetType()) || body.contextPostId() != null || body.postUuid() != null) {
+    static SubmitReportRequestDto toSubmitRequest(UUID reporter, ReportController.ReportWrite body, String key) {
+        boolean member = "MEMBER".equals(body.targetType());
+        if (body.contextPostId() != null || (!member && (!"POST".equals(body.targetType()) || body.postUuid() != null))) {
             throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
         }
-        return uuid(body.targetId());
+        return new SubmitReportRequestDto(reporter, uuid(body.targetId()),
+            body.postUuid() == null ? null : uuid(body.postUuid()), body.reasonCode(), body.content(), key,
+            member ? TargetType.MEMBER : TargetType.POST);
     }
 
-    static MemberTarget memberTarget(ReportController.ReportWrite body) {
-        if (body.contextPostId() != null) {
-            throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
-        }
-        return new MemberTarget(uuid(body.targetId()), body.postUuid() == null ? null : uuid(body.postUuid()));
+    static ReportController.ReceiptResponseVo receipt(ReportReceipt source) {
+        return new ReportController.ReceiptResponseVo(source.reportId(), source.receivedAt());
+    }
+
+    static List<ReportController.ReasonResponseVo> reasons(List<ReadPostReports.Reason> source) {
+        return source.stream()
+            .map(reason -> new ReportController.ReasonResponseVo(reason.reasonCode(), reason.name()))
+            .toList();
     }
 
     static ReportHistoryPage history(ReadPostReports.Page source) {
@@ -51,5 +61,4 @@ final class ReportVoMapper {
         throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
     }
 
-    record MemberTarget(UUID memberId, UUID postUuid) {}
 }

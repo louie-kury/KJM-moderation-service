@@ -2,6 +2,7 @@ package com.louiekury.moderation.report.application.service.command;
 
 import com.louiekury.moderation.report.application.port.in.ReportReceipt;
 import com.louiekury.moderation.report.application.port.in.SubmitPostReport;
+import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto;
 import com.louiekury.moderation.report.application.port.out.MemberReportTargetLookup;
 import com.louiekury.moderation.report.application.port.out.MemberReportTargetLookup.MemberStatus;
 import com.louiekury.moderation.report.application.port.out.PostAuthorLookup;
@@ -34,14 +35,9 @@ public class SubmitReportService implements SubmitPostReport {
     }
 
     @Override
-    public ReportReceipt submit(UUID reporter, UUID postId, String reasonCode, String content, String key) {
-        return submit(new Submission(reporter, postId, null, reasonCode, content, key, "POST"));
-    }
-
-    @Override
-    public ReportReceipt submitMember(UUID reporter, UUID memberId, UUID postUuid, String reasonCode,
-                                     String content, String key) {
-        return submit(new Submission(reporter, memberId, postUuid, reasonCode, content, key, "MEMBER"));
+    public ReportReceipt submit(SubmitReportRequestDto request) {
+        return submit(new Submission(request.reporter(), request.targetId(), request.postUuid(),
+            request.reasonCode(), request.content(), request.key(), request.targetType().name()));
     }
 
     private ReportReceipt submit(Submission submission) {

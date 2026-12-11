@@ -2,7 +2,6 @@ package com.louiekury.moderation.report.adapter.in.web;
 
 import com.louiekury.moderation.report.adapter.in.web.security.GatewayAuthentication;
 import com.louiekury.moderation.report.application.port.in.ReadPostReports;
-import com.louiekury.moderation.report.application.port.in.ReportReceipt;
 import com.louiekury.moderation.report.application.port.in.SubmitPostReport;
 import com.louiekury.moderation.report.domain.ReportException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -11,6 +10,8 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -37,13 +38,13 @@ public class ReportController {
 
     @GetMapping("/api/report-reasons")
     @Operation(summary = "게시글·사용자의 활성 신고 사유 조회")
-    public Data<List<ReadPostReports.Reason>> reasons(
+    public Data<List<ReasonResponseVo>> reasons(
             @Parameter(schema = @Schema(allowableValues = {"POST", "MEMBER"})) @RequestParam String targetType) {
         if ("POST".equals(targetType)) {
-            return new Data<>(queries.activeReasons());
+            return new Data<>(ReportVoMapper.reasons(queries.activeReasons()));
         }
         if ("MEMBER".equals(targetType)) {
-            return new Data<>(queries.activeReasons(targetType));
+            return new Data<>(ReportVoMapper.reasons(queries.activeReasons(targetType)));
         }
         throw new ReportWebException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_TYPE", "게시글·사용자 신고 사유만 조회할 수 있습니다.");
     }
@@ -53,21 +54,15 @@ public class ReportController {
     @Operation(summary = "게시글·사용자 신고 접수", parameters = @Parameter(name = "Idempotency-Key",
             in = ParameterIn.HEADER, required = true, schema = @Schema(type = "string"),
             description = "최초 접수 후 24시간 동안 같은 제출에 재사용하는 키"))
-    public Data<ReportReceipt> submit(
+    public Data<ReceiptResponseVo> submit(
             @Parameter(hidden = true) @RequestAttribute(GatewayAuthentication.VERIFIED_ACCOUNT) UUID account,
-            @RequestBody ReportWrite body, HttpServletRequest request) {
+            @Valid @RequestBody ReportWrite body, HttpServletRequest request) {
         var keys = Collections.list(request.getHeaders("Idempotency-Key"));
         if (keys.size() != 1) {
             throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
         }
-        String key = keys.get(0);
-        if ("MEMBER".equals(body.targetType())) {
-            var target = ReportVoMapper.memberTarget(body);
-            return new Data<>(submissions.submitMember(account, target.memberId(), target.postUuid(),
-                body.reasonCode(), body.content(), key));
-        }
-        UUID postId = ReportVoMapper.postId(body);
-        return new Data<>(submissions.submit(account, postId, body.reasonCode(), body.content(), key));
+        var command = ReportVoMapper.toSubmitRequest(account, body, keys.get(0));
+        return new Data<>(ReportVoMapper.receipt(submissions.submit(command)));
     }
 
     @GetMapping("/api/reports/me")
@@ -85,6 +80,13 @@ public class ReportController {
     }
 
     public record Data<T>(T data) {}
+
+    @Schema(name = "ReportReceipt")
+    public record ReceiptResponseVo(UUID reportId, Instant receivedAt) {}
+
+    @Schema(name = "Reason")
+    public record ReasonResponseVo(String reasonCode, String name) {}
+
     @Schema(requiredProperties = {"targetType", "targetId", "reasonCode", "content"})
     public record ReportWrite(
             @Schema(allowableValues = {"POST", "MEMBER"})
