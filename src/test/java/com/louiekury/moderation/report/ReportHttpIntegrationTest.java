@@ -676,6 +676,23 @@ class ReportHttpIntegrationTest {
     }
 
     @Test
+    @DisplayName("요청 VO 제약 위반은 기존 신고 입력 오류와 같은 code와 message를 반환한다")
+    void preservesPublicErrorForInvalidReportWrite() throws Exception {
+        var account = UUID.randomUUID();
+        var invalidTarget = post(account, "invalid-target", """
+            {"targetType":"POST","targetId":"not-a-uuid","reasonCode":"SPAM","content":"신고 내용"}
+            """);
+        var missingTarget = post(account, "missing-target", """
+            {"targetType":"POST","reasonCode":"SPAM","content":"신고 내용"}
+            """);
+
+        assertError(invalidTarget, 400, "VALIDATION_ERROR");
+        assertError(missingTarget, 400, "VALIDATION_ERROR");
+        assertEquals(JsonPath.parse(invalidTarget.body()).<Map<String, String>>read("$"),
+            JsonPath.parse(missingTarget.body()).<Map<String, String>>read("$"));
+    }
+
+    @Test
     void validatesSubmitInputsAndHistoryBounds() throws Exception {
         var a = UUID.randomUUID();
         var postId = UUID.randomUUID();

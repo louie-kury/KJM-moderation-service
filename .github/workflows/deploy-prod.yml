@@ -32,10 +32,18 @@ jobs:
           REMOTE_DB_USER: ${{ vars.REMOTE_DB_USER || secrets.REMOTE_DB_USER }}
           REMOTE_DB_PASSWORD: ${{ vars.REMOTE_DB_PASSWORD || secrets.REMOTE_DB_PASSWORD }}
           REDIS_PASSWORD: ${{ vars.REDIS_PASSWORD || secrets.REDIS_PASSWORD }}
+          MODERATION_INTERNAL_TOKEN_SECRET: ${{ secrets.MODERATION_INTERNAL_TOKEN_SECRET }}
           EUREKA_SERVER_URL: ${{ vars.EUREKA_SERVER_URL || secrets.EUREKA_SERVER_URL }}
           EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
         run: |
           set -euo pipefail
+          : "${MODERATION_INTERNAL_TOKEN_SECRET:?필수 운영 배포 Secret을 설정해 주세요.}"
+          if [[ "$MODERATION_INTERNAL_TOKEN_SECRET" != *[![:space:]]* ||
+                "$MODERATION_INTERNAL_TOKEN_SECRET" == *[$'\r\n']* ]] ||
+             ! (LC_ALL=C; ((${#MODERATION_INTERNAL_TOKEN_SECRET} >= 32))); then
+            printf '%s\n' 'MODERATION_INTERNAL_TOKEN_SECRET은 공백으로만 구성되거나 줄바꿈을 포함할 수 없으며 UTF-8 기준 32바이트 이상이어야 합니다.' >&2
+            exit 1
+          fi
           : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
           install -d -m 700 ~/.ssh
           umask 077
@@ -49,7 +57,13 @@ jobs:
           names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK AUTH_KEYS_DIR $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
           for name in $names; do
             value="${!name-}"
-            if [[ -n "$value" ]]; then
+            if [[ "$name" == MODERATION_INTERNAL_TOKEN_SECRET ]]; then
+              # Compose expands dollars in double-quoted values and decodes backslash escapes.
+              value="${value//\\/\\\\}"
+              value="${value//\"/\\\"}"
+              value="${value//\$/\$\$}"
+              printf '%s="%s"\n' "$name" "$value" >> "$work/actions.env"
+            elif [[ -n "$value" ]]; then
               printf '%s=%s\n' "$name" "$value" >> "$work/actions.env"
             fi
           done
@@ -59,7 +73,7 @@ jobs:
           "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "moderation-service")" <<'REMOTE'
           set -euo pipefail
           remote=$1
+          trap 'rm -rf -- "$remote"' EXIT
           service=$2
           docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
-          rm -rf "$remote"
           REMOTE

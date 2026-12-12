@@ -11,6 +11,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.TransactionException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -44,6 +45,11 @@ class ReportErrorHandler {
             MethodArgumentTypeMismatchException.class})
     ResponseEntity<ErrorBody> invalidRequest() {
         return ResponseEntity.badRequest().body(new ErrorBody("VALIDATION_ERROR", "요청 값을 확인해 주세요."));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ErrorBody> invalidBody() {
+        return reportError(new ReportException(ReportException.Failure.VALIDATION_ERROR));
     }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
