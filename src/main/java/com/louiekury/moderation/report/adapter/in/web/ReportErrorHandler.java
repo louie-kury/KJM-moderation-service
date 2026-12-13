@@ -11,6 +11,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.transaction.TransactionException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -33,7 +34,7 @@ class ReportErrorHandler {
         HttpStatus status = switch (failure.code()) {
             case "VALIDATION_ERROR", "INVALID_REPORT_REASON", "SELF_REPORT_NOT_ALLOWED" -> HttpStatus.BAD_REQUEST;
             case "REPORT_ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT" -> HttpStatus.CONFLICT;
-            case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
+            case "NOT_FOUND", "MEMBER_NOT_FOUND", "MEMBER_WITHDRAWN" -> HttpStatus.NOT_FOUND;
             case "SERVICE_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
@@ -44,6 +45,11 @@ class ReportErrorHandler {
             MethodArgumentTypeMismatchException.class})
     ResponseEntity<ErrorBody> invalidRequest() {
         return ResponseEntity.badRequest().body(new ErrorBody("VALIDATION_ERROR", "요청 값을 확인해 주세요."));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ErrorBody> invalidBody() {
+        return reportError(new ReportException(ReportException.Failure.VALIDATION_ERROR));
     }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)

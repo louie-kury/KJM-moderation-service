@@ -45,8 +45,17 @@ public class JpaPostReportStore implements PostReportStore {
     }
 
     @Override
-    public boolean alreadyReported(UUID reporter, UUID postId) {
-        return reports.existsByReporterUuidAndReportedPostUuid(reporter.toString(), postId.toString());
+    public boolean alreadyReported(Submission submission) {
+        String reporter = submission.reporter().toString();
+        String target = submission.targetId().toString();
+        if ("MEMBER".equals(submission.targetType())) {
+            String context = submission.postUuid() == null ? "" : submission.postUuid().toString();
+            return reports.existsByReporterUuidAndReportedMemberUuidAndMemberContextKey(reporter, target, context);
+        }
+        if ("COMMENT".equals(submission.targetType())) {
+            return reports.existsByReporterUuidAndReportedCommentUuid(reporter, target);
+        }
+        return reports.existsByReporterUuidAndReportedPostUuid(reporter, target);
     }
 
     @Override
@@ -60,9 +69,14 @@ public class JpaPostReportStore implements PostReportStore {
             return replayReceipt(reservation, input);
         }
 
-        var reason = reasons.findByTargetTypeAndCodeAndActiveTrue("POST", submission.reasonCode())
+        boolean member = "MEMBER".equals(submission.targetType());
+        var reason = reasons.findByTargetTypeAndCodeAndActiveTrue(submission.targetType(), submission.reasonCode())
             .filter(candidate -> candidate.getCode().equals(submission.reasonCode()))
-            .orElseThrow(() -> new ReportException(Failure.INVALID_REPORT_REASON));
+            .orElseThrow(() -> member
+                ? new ReportException(Failure.INVALID_REPORT_REASON, "사용자 신고에 사용할 수 없는 사유입니다.")
+                : "COMMENT".equals(submission.targetType())
+                    ? new ReportException(Failure.INVALID_REPORT_REASON, "댓글 신고에 사용할 수 없는 사유입니다.")
+                    : new ReportException(Failure.INVALID_REPORT_REASON));
         ReportEntity report = insertReport(submission);
         picks.save(new ReportReasonPickEntity(report, reason));
         reservation.complete(input, report);
@@ -71,14 +85,30 @@ public class JpaPostReportStore implements PostReportStore {
     }
 
     private ReportEntity insertReport(Submission submission) {
+        ReportEntity report = switch (submission.targetType()) {
+            case "MEMBER" -> ReportEntity.submittedMember(submission.reporter(), submission.targetId(),
+                submission.postUuid(), submission.content());
+            case "COMMENT" -> ReportEntity.submittedComment(submission.reporter(), submission.targetId(),
+                submission.postUuid(), submission.content());
+            default -> ReportEntity.submittedPost(submission.reporter(), submission.targetId(), submission.content());
+        };
         try {
-            return reports.saveAndFlush(ReportEntity.submittedPost(submission.reporter(),
-                submission.postId(), submission.content()));
+            return reports.saveAndFlush(report);
         } catch (DataIntegrityViolationException collision) {
             Throwable cause = collision.getMostSpecificCause();
-            if (cause instanceof SQLException sql && sql.getErrorCode() == 1062
-                && (sql.getMessage().endsWith(".uk_report_post_once'") || sql.getMessage().endsWith("'uk_report_post_once'"))) {
-                throw new ReportException(Failure.REPORT_ALREADY_EXISTS);
+            String businessKey = switch (submission.targetType()) {
+                case "MEMBER" -> "uk_report_member_once";
+                case "COMMENT" -> "uk_report_comment_once";
+                default -> "uk_report_post_once";
+            };
+            if (cause instanceof SQLException sql && sql.getErrorCode() == 1062 && sql.getMessage() != null
+                && (sql.getMessage().endsWith("." + businessKey + "'")
+                    || sql.getMessage().endsWith("'" + businessKey + "'"))) {
+                throw switch (submission.targetType()) {
+                    case "MEMBER" -> new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 사용자입니다.");
+                    case "COMMENT" -> new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 댓글입니다.");
+                    default -> new ReportException(Failure.REPORT_ALREADY_EXISTS);
+                };
             }
             throw collision;
         }
@@ -101,13 +131,24 @@ public class JpaPostReportStore implements PostReportStore {
 
     private static byte[] inputDigest(Submission submission) {
         MessageDigest digest = sha256();
-        // Lengths preserve field boundaries for arbitrary submitted text.
-        for (String value : new String[]{submission.postId().toString(), submission.reasonCode(), submission.content()}) {
-            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
-            digest.update(bytes);
+        // Keep the original POST fingerprint so stored idempotency receipts remain valid.
+        if ("MEMBER".equals(submission.targetType())) {
+            digestValue(digest, submission.targetType());
+            digestValue(digest, submission.postUuid() == null ? "" : submission.postUuid().toString());
+        } else if ("COMMENT".equals(submission.targetType())) {
+            // The resolved post UUID is server data and does not belong to the request fingerprint.
+            digestValue(digest, submission.targetType());
         }
+        digestValue(digest, submission.targetId().toString());
+        digestValue(digest, submission.reasonCode());
+        digestValue(digest, submission.content());
         return digest.digest();
+    }
+
+    private static void digestValue(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
     }
 
     private static MessageDigest sha256() {

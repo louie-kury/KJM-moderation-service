@@ -170,7 +170,7 @@ class ReportAuthenticationTest {
 
     private static MockMvc mockMvc(String key) {
         ReadPostReports queries = mock(ReadPostReports.class);
-        when(queries.activeReasons()).thenReturn(List.of(new ReadPostReports.Reason("OTHER", "기타")));
+        when(queries.activeReasons("POST")).thenReturn(List.of(new ReadPostReports.Reason("OTHER", "기타")));
 
         return standaloneSetup(new ReportController(mock(SubmitPostReport.class), queries))
             .setControllerAdvice(new ReportErrorHandler())

@@ -41,6 +41,22 @@ public class ReportEntity {
     @Column(name = "reported_post_uuid", length = 36, insertable = false, updatable = false)
     private String reportedPostUuid;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "reported_comment_uuid", length = 36, insertable = false, updatable = false)
+    private String reportedCommentUuid;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "context_post_uuid", length = 36, updatable = false)
+    private String contextPostUuid;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "reported_member_uuid", length = 36, insertable = false, updatable = false)
+    private String reportedMemberUuid;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "member_context_key", length = 36, insertable = false, updatable = false)
+    private String memberContextKey;
+
     @Column(nullable = false, length = 2000)
     private String content;
 
@@ -55,11 +71,24 @@ public class ReportEntity {
     protected ReportEntity() {}
 
     public static ReportEntity submittedPost(UUID reporter, UUID post, String content) {
+        return submitted(reporter, post, "POST", null, content);
+    }
+
+    public static ReportEntity submittedComment(UUID reporter, UUID comment, UUID postUuid, String content) {
+        return submitted(reporter, comment, "COMMENT", postUuid, content);
+    }
+
+    public static ReportEntity submittedMember(UUID reporter, UUID member, UUID postUuid, String content) {
+        return submitted(reporter, member, "CAREGIVER", postUuid, content);
+    }
+
+    private static ReportEntity submitted(UUID reporter, UUID target, String targetType, UUID postUuid, String content) {
         ReportEntity report = new ReportEntity();
         report.uuid = UUID.randomUUID().toString();
         report.reporterUuid = reporter.toString();
-        report.targetUuid = post.toString();
-        report.targetType = "POST";
+        report.targetUuid = target.toString();
+        report.targetType = targetType;
+        report.contextPostUuid = postUuid == null ? null : postUuid.toString();
         report.content = content;
         report.status = "RECEIVED";
         return report;
