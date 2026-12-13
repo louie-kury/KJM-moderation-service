@@ -26,16 +26,26 @@ CREATE TABLE report (
   resolution_note      VARCHAR(2000) NULL,
   created_at           DATETIME     NOT NULL,
   reviewed_at          DATETIME     NULL,
+  context_post_uuid    CHAR(36)     NULL,
+  reported_member_uuid CHAR(36)
+    GENERATED ALWAYS AS (CASE WHEN target_type IN ('CAREGIVER', 'VETERINARIAN') THEN target_uuid END) STORED,
+  member_context_key   CHAR(36)
+    GENERATED ALWAYS AS (CASE WHEN target_type IN ('CAREGIVER', 'VETERINARIAN') THEN COALESCE(context_post_uuid, '') END) STORED,
+  reported_comment_uuid CHAR(36)
+    GENERATED ALWAYS AS (CASE WHEN target_type = 'COMMENT' THEN target_uuid END) STORED,
   reported_post_uuid   CHAR(36)
     GENERATED ALWAYS AS (CASE WHEN target_type = 'POST' THEN target_uuid END) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_report_uuid (uuid),
   UNIQUE KEY uk_report_post_once (reporter_uuid, reported_post_uuid),
+  UNIQUE KEY uk_report_comment_once (reporter_uuid, reported_comment_uuid),
+  UNIQUE KEY uk_report_member_once (reporter_uuid, reported_member_uuid, member_context_key),
   KEY idx_report_status_created (status, created_at),
   KEY idx_report_target (target_type, target_uuid),
   KEY idx_report_reporter (reporter_uuid, created_at),
   CONSTRAINT chk_report_reporter CHECK (reporter_type IN ('CAREGIVER', 'VETERINARIAN')),
   CONSTRAINT chk_report_target CHECK (target_type IN ('CAREGIVER', 'VETERINARIAN', 'POST', 'COMMENT')),
+  CONSTRAINT chk_report_comment_context CHECK (target_type <> 'COMMENT' OR context_post_uuid IS NOT NULL),
   CONSTRAINT chk_report_status CHECK (status IN ('RECEIVED', 'IN_PROGRESS', 'COMPLETED'))
 ) ENGINE=InnoDB COMMENT='신고. 대상은 type + uuid 이며 FK 없음';
 
@@ -81,3 +91,10 @@ INSERT INTO report_reason (uuid, target_type, code, name, active) VALUES
 (UUID(), 'POST', 'SEXUAL_CONTENT', '음란물', 1),
 (UUID(), 'POST', 'PERSONAL_INFORMATION', '개인정보 노출', 1),
 (UUID(), 'POST', 'OTHER', '기타', 1);
+
+INSERT INTO report_reason (uuid, target_type, code, name, active) VALUES
+(UUID(), 'MEMBER', 'SPAM', '스팸', 1),
+(UUID(), 'MEMBER', 'ABUSE', '욕설', 1),
+(UUID(), 'MEMBER', 'SEXUAL_CONTENT', '음란물', 1),
+(UUID(), 'MEMBER', 'PERSONAL_INFORMATION', '개인정보 노출', 1),
+(UUID(), 'MEMBER', 'OTHER', '기타', 1);

@@ -21,8 +21,12 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
 moderation:
+  member:
+    base-url: ${MODERATION_MEMBER_BASE_URL:lb://member-service}
   board:
     base-url: ${MODERATION_BOARD_BASE_URL:http://board-service:8080}
+  comment:
+    base-url: ${MODERATION_COMMENT_BASE_URL:http://comment-service:8080}
 
 # MySQL 오류 원문에는 신고자·게시글 식별자가 포함될 수 있다.
 logging:
