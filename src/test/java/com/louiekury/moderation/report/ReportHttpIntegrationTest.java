@@ -30,7 +30,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -74,6 +76,8 @@ class ReportHttpIntegrationTest {
     private static final Set<UUID> UNAVAILABLE_POSTS = ConcurrentHashMap.newKeySet();
     private static final Set<UUID> UNAVAILABLE_MEMBERS = ConcurrentHashMap.newKeySet();
     private static final AtomicInteger BOARD_CALLS = new AtomicInteger();
+    private final Map<UUID, Reply> commentReplies = new ConcurrentHashMap<>();
+    private final AtomicInteger commentCalls = new AtomicInteger();
     private final AtomicInteger memberCalls = new AtomicInteger();
     private final Map<UUID, String> serviceTokens = new ConcurrentHashMap<>();
     private final Map<UUID, Reply> overrides = new ConcurrentHashMap<>();
@@ -103,6 +107,8 @@ class ReportHttpIntegrationTest {
         try (var connection = fixtureDataSource.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new EncodedResource(
                 new FileSystemResource("docs/sql/member-report-upgrade.sql"), StandardCharsets.UTF_8));
+            ScriptUtils.executeSqlScript(connection, new EncodedResource(
+                new FileSystemResource("docs/sql/comment-report-upgrade.sql"), StandardCharsets.UTF_8));
         }
         String appPassword = UUID.randomUUID().toString();
         server.execute("CREATE USER '%s'@'%%' IDENTIFIED BY '%s'".formatted(appUser, appPassword));
@@ -113,6 +119,7 @@ class ReportHttpIntegrationTest {
                 "--spring.datasource.password=" + appPassword,
                 "--moderation.board.base-url=http://127.0.0.1:" + lookupServer.getAddress().getPort(),
                 "--moderation.member.base-url=http://127.0.0.1:" + lookupServer.getAddress().getPort(),
+                "--moderation.comment.base-url=http://127.0.0.1:" + lookupServer.getAddress().getPort(),
                 "--MODERATION_INTERNAL_TOKEN_SECRET=" + FIXTURE_KEY);
         db = context.getBean(JdbcTemplate.class);
         int port = ((WebServerApplicationContext) context).getWebServer().getPort();
@@ -121,10 +128,11 @@ class ReportHttpIntegrationTest {
 
     private void prepareLegacyUpgradeFixture() {
         fixtureDb.execute("""
-            ALTER TABLE report DROP INDEX uk_report_member_once, DROP COLUMN member_context_key,
+            ALTER TABLE report DROP CHECK chk_report_comment_context, DROP INDEX uk_report_comment_once,
+                DROP COLUMN reported_comment_uuid, DROP INDEX uk_report_member_once, DROP COLUMN member_context_key,
                 DROP COLUMN reported_member_uuid, DROP COLUMN context_post_uuid
             """);
-        fixtureDb.update("DELETE FROM report_reason WHERE target_type = 'MEMBER'");
+        fixtureDb.update("DELETE FROM report_reason WHERE target_type IN ('MEMBER', 'COMMENT')");
         fixtureDb.update("""
             INSERT INTO report_reason (uuid, target_type, code, name, active)
             VALUES (UUID(), 'MEMBER', 'ABUSE', '기존 비활성 사유', 0)
@@ -204,6 +212,17 @@ class ReportHttpIntegrationTest {
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, detail.length);
                 exchange.getResponseBody().write(detail);
+            }
+        });
+        lookupServer.createContext("/api/comments/", exchange -> {
+            try (exchange) {
+                commentCalls.incrementAndGet();
+                UUID commentUuid = UUID.fromString(exchange.getRequestURI().getPath().split("/")[3]);
+                Reply reply = commentReplies.getOrDefault(commentUuid, new Reply(404, "{}"));
+                byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(reply.status(), bytes.length);
+                exchange.getResponseBody().write(bytes);
             }
         });
         lookupServer.start();
@@ -374,7 +393,7 @@ class ReportHttpIntegrationTest {
         var schema = resolve(docs, body.at("/content/application~1json/schema"));
         assertEquals(Set.of("targetType", "targetId", "reasonCode", "content"), strings(schema.path("required")));
         var fields = schema.path("properties");
-        assertEquals(Set.of("POST", "MEMBER"), strings(fields.at("/targetType/enum")));
+        assertEquals(Set.of("POST", "COMMENT", "MEMBER"), strings(fields.at("/targetType/enum")));
         assertEquals("uuid", fields.at("/postUuid/format").asString(""));
         assertEquals("uuid", fields.at("/targetId/format").asString(""));
         assertEquals(1, fields.at("/content/minLength").asInt(-1));
@@ -398,11 +417,12 @@ class ReportHttpIntegrationTest {
         assertEquals(50, size.path("maximum").asInt(-1));
         assertEquals(10, size.path("default").asInt(-1));
         assertEquals(Set.of("RECEIVED", "IN_PROGRESS", "COMPLETED"), strings(history.get("status").at("/schema/enum")));
-        assertEquals(Set.of("POST", "MEMBER"), strings(history.get("targetType").at("/schema/enum")));
+        assertEquals(Set.of("POST", "COMMENT", "MEMBER"), strings(history.get("targetType").at("/schema/enum")));
+        assertTrue(history.get("targetType").at("/schema/default").isMissingNode());
         var reasons = queryParameters(docs, "/api/report-reasons");
         assertEquals(Set.of("targetType"), reasons.keySet());
         assertTrue(reasons.get("targetType").path("required").asBoolean(false));
-        assertEquals(Set.of("POST", "MEMBER"), strings(reasons.get("targetType").at("/schema/enum")));
+        assertEquals(Set.of("POST", "COMMENT", "MEMBER"), strings(reasons.get("targetType").at("/schema/enum")));
     }
 
     private static Map<String, JsonNode> queryParameters(JsonNode docs, String path) {
@@ -515,7 +535,7 @@ class ReportHttpIntegrationTest {
     void listsActivePostReasonsAndRejectsAnInactiveReason() throws Exception {
         var account = UUID.randomUUID();
         assertError(get("/api/report-reasons", account), 400, "VALIDATION_ERROR");
-        assertError(get("/api/report-reasons?targetType=COMMENT", account), 400, "INVALID_TARGET_TYPE");
+        assertError(get("/api/report-reasons?targetType=UNKNOWN", account), 400, "INVALID_TARGET_TYPE");
         db.update("""
             INSERT INTO report_reason (uuid,target_type,code,name,active)
             VALUES (UUID(),'POST','INACTIVE_FIXTURE','중지',0),
@@ -731,16 +751,53 @@ class ReportHttpIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"42", "true"})
-    void rejectsNonStringContentWithoutWriting(String jsonScalar) throws Exception {
+    @ValueSource(strings = {"null", "{}", "[]"})
+    @DisplayName("본문이 null·객체·배열이면 400을 반환하고 신고를 저장하지 않는다")
+    void rejectsMissingValueOrStructuredContentWithoutWriting(String jsonValue) throws Exception {
         var account = UUID.randomUUID();
         String payload = """
             {"targetType":"POST","targetId":"%s","reasonCode":"SPAM","content":%s}
-            """.formatted(UUID.randomUUID(), jsonScalar);
+            """.formatted(UUID.randomUUID(), jsonValue);
         assertError(post(account, "wrong-type", payload), 400, "VALIDATION_ERROR");
         assertEquals(0, success(get(ME, account), 200).<Integer>read("$.data.totalElements"));
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM report_submission_key WHERE reporter_uuid=?",
             Integer.class, account.toString()));
+    }
+
+    @Test
+    @DisplayName("숫자 본문은 문자열로 저장하고 같은 키와 문자열로 재전송하면 기존 접수증을 반환한다")
+    void acceptsNumericContentAsTextAndReusesReceiptForEquivalentString() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID postUuid = UUID.randomUUID();
+        String numericContent = """
+            {"targetType":"POST","targetId":"%s","reasonCode":"SPAM","content":123}
+            """.formatted(postUuid);
+        String key = "numeric-content";
+
+        Map<String, Object> receipt = success(post(reporter, key, numericContent), 201).read("$.data");
+        assertEquals(receipt, success(post(reporter, key, body(postUuid, "123")), 201).read("$.data"));
+        assertEquals("123", db.queryForObject("SELECT content FROM report WHERE reporter_uuid = ?",
+            String.class, reporter.toString()));
+        DocumentContext history = success(get(ME, reporter), 200);
+        assertEquals(1, history.<Integer>read("$.data.totalElements"));
+        assertEquals("123", history.read("$.data.content[0].content"));
+    }
+
+    @Test
+    @DisplayName("본문을 생략하거나 신고 사유를 숫자로 보내면 400을 반환하고 신고를 저장하지 않는다")
+    void stillRequiresContentAndStrictStringReasonCode() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID postUuid = UUID.randomUUID();
+        String missingContent = """
+            {"targetType":"POST","targetId":"%s","reasonCode":"SPAM"}
+            """.formatted(postUuid);
+        String numericReason = """
+            {"targetType":"POST","targetId":"%s","reasonCode":123,"content":"123"}
+            """.formatted(postUuid);
+
+        assertError(post(reporter, "missing-content", missingContent), 400, "VALIDATION_ERROR");
+        assertError(post(reporter, "numeric-reason", numericReason), 400, "VALIDATION_ERROR");
+        assertNoSubmission(reporter);
     }
 
     @Test
@@ -813,7 +870,9 @@ class ReportHttpIntegrationTest {
         MEMBER_STATUSES.put(caregiver, MemberStatus.WITHDRAWN);
         assertEquals(firstId, success(post(reporter, "member-first", withFirst), 201).<String>read("$.data.reportId"));
         assertEquals(directId, success(post(reporter, "member-direct", noPost), 201).<String>read("$.data.reportId"));
-        for (String route : List.of(ME, ME + "?status=RECEIVED", ME + "?targetType=POST")) {
+        assertEquals(4, success(get(ME, reporter), 200).<Integer>read("$.data.totalElements"));
+        assertEquals(4, success(get(ME + "?status=RECEIVED", reporter), 200).<Integer>read("$.data.totalElements"));
+        for (String route : List.of(ME + "?targetType=POST", ME + "?targetType=POST&status=RECEIVED")) {
             DocumentContext postHistory = success(get(route, reporter), 200);
             assertEquals(1, postHistory.<Integer>read("$.data.totalElements"), route);
             Map<String, Object> row = postHistory.read("$.data.content[0]");
@@ -1037,6 +1096,204 @@ class ReportHttpIntegrationTest {
     }
 
     @Test
+    @DisplayName("댓글과 대댓글을 접수하면 원글 맥락과 함께 전체 내역에 표시한다")
+    void acceptsCommentAndReplyWithBoardContextAndListsMixedHistory() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID postUuid = postBy(reporter);
+        UUID commentUuid = commentOn(postUuid, AUTHOR, null);
+        UUID replyUuid = commentOn(postUuid, AUTHOR, commentUuid);
+
+        String commentReportId = success(post(reporter, "comment", commentBody(commentUuid, "SPAM")), 201)
+            .read("$.data.reportId");
+        commentReplies.remove(commentUuid);
+        String replyReportId = success(post(reporter, "reply", commentBody(replyUuid, "SPAM")), 201)
+            .read("$.data.reportId");
+        success(post(reporter, "post", body(postBy(AUTHOR), "상세")), 201);
+        success(post(reporter, "member", memberBody(member(MemberStatus.ACTIVE), null, "SPAM")), 201);
+        commentReplies.remove(replyUuid);
+        BOARD_AUTHORS.put(postUuid, Optional.empty());
+
+        int commentCallsBeforeHistory = commentCalls.get();
+        int boardCallsBeforeHistory = BOARD_CALLS.get();
+        DocumentContext comments = success(get(ME + "?targetType=COMMENT", reporter), 200);
+        assertEquals(2, comments.<Integer>read("$.data.totalElements"));
+        List<Map<String, Object>> commentEntries = comments.read("$.data.content");
+        assertEquals(Set.of(commentReportId, replyReportId),
+            Set.copyOf(comments.<List<String>>read("$.data.content[*].reportId")));
+        assertTrue(commentEntries.stream().allMatch(row -> postUuid.toString().equals(row.get("postUuid"))));
+        assertTrue(commentEntries.stream().allMatch(row -> "COMMENT".equals(row.get("targetType"))));
+        assertEquals(2, db.queryForObject("""
+            SELECT COUNT(*) FROM report WHERE reporter_uuid = ? AND target_type = 'COMMENT' AND context_post_uuid = ?
+            """, Integer.class, reporter.toString(), postUuid.toString()));
+
+        DocumentContext all = success(get(ME, reporter), 200);
+        List<String> allReportIds = all.read("$.data.content[*].reportId");
+        assertEquals(4, all.<Integer>read("$.data.totalElements"));
+        assertEquals(db.queryForList("""
+            SELECT uuid FROM report WHERE reporter_uuid = ? ORDER BY created_at DESC, uuid DESC
+            """, String.class, reporter.toString()), allReportIds);
+        assertEquals(Set.of("POST", "COMMENT", "MEMBER"),
+            Set.copyOf(all.<List<String>>read("$.data.content[*].targetType")));
+        for (int page = 0; page < allReportIds.size(); page++) {
+            DocumentContext pageResult = success(get(ME + "?size=1&status=RECEIVED&page=" + page, reporter), 200);
+            assertEquals(4, pageResult.<Integer>read("$.data.totalElements"));
+            assertEquals(allReportIds.get(page), pageResult.<String>read("$.data.content[0].reportId"));
+        }
+        assertEquals(1, success(get(ME + "?targetType=POST", reporter), 200).<Integer>read("$.data.totalElements"));
+        assertEquals(1, success(get(ME + "?targetType=MEMBER", reporter), 200).<Integer>read("$.data.totalElements"));
+        assertEquals(0, success(get(ME, UUID.randomUUID()), 200).<Integer>read("$.data.totalElements"));
+        assertEquals(commentCallsBeforeHistory, commentCalls.get());
+        assertEquals(boardCallsBeforeHistory, BOARD_CALLS.get());
+    }
+
+    @Test
+    @DisplayName("잘못되거나 조회할 수 없는 댓글 신고는 저장하지 않는다")
+    void rejectsInvalidSelfMissingAndUnavailableCommentReportsWithoutWriting() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID postUuid = postBy(AUTHOR);
+        UUID ownComment = commentOn(postUuid, reporter, null);
+        UUID ownReply = commentOn(postUuid, reporter, ownComment);
+        UUID unavailable = UUID.randomUUID();
+        UUID malformed = UUID.randomUUID();
+        commentReplies.put(unavailable, new Reply(503, "{}"));
+        commentReplies.put(malformed, commentReply(UUID.randomUUID(), postUuid, AUTHOR, null));
+        UUID deletedPostUuid = postBy(AUTHOR);
+        BOARD_AUTHORS.put(deletedPostUuid, Optional.empty());
+        UUID unavailablePostUuid = postBy(AUTHOR);
+        UNAVAILABLE_POSTS.add(unavailablePostUuid);
+        UUID target = commentOn(postUuid, AUTHOR, null);
+        db.update("""
+            INSERT INTO report_reason (uuid, target_type, code, name, active)
+            VALUES (UUID(), 'COMMENT', 'COMMENT_DISABLED_FIXTURE', '댓글 중지', 0)
+            """);
+        List<String> reasonCodes = success(get("/api/report-reasons?targetType=COMMENT", reporter), 200)
+            .read("$.data[*].reasonCode");
+        assertTrue(reasonCodes.containsAll(Set.of("ABUSE", "SEXUAL_CONTENT", "SPAM", "PERSONAL_INFORMATION", "OTHER")));
+        assertFalse(reasonCodes.contains("COMMENT_DISABLED_FIXTURE"));
+        assertError(post(reporter, "inactive", commentBody(target, "COMMENT_DISABLED_FIXTURE")),
+            400, "INVALID_REPORT_REASON");
+        assertError(post(reporter, "own", commentBody(ownComment, "SPAM")), 400, "SELF_REPORT_NOT_ALLOWED");
+        assertError(post(reporter, "own-reply", commentBody(ownReply, "SPAM")), 400, "SELF_REPORT_NOT_ALLOWED");
+        assertError(post(reporter, "not-found", commentBody(UUID.randomUUID(), "SPAM")), 404, "NOT_FOUND");
+        assertError(post(reporter, "deleted-post", commentBody(commentOn(deletedPostUuid, AUTHOR, null), "SPAM")),
+            404, "NOT_FOUND");
+        assertError(post(reporter, "board-error", commentBody(commentOn(unavailablePostUuid, AUTHOR, null), "SPAM")),
+            503, "SERVICE_UNAVAILABLE");
+        assertError(post(reporter, "comment-error", commentBody(unavailable, "SPAM")), 503, "SERVICE_UNAVAILABLE");
+        assertError(post(reporter, "wrong-uuid", commentBody(malformed, "SPAM")), 503, "SERVICE_UNAVAILABLE");
+        assertError(post(reporter, "client-context", commentBody(target, "SPAM")
+            .replace("\n", "").replace("}", ",\"postUuid\":\"" + postUuid + "\"}")),
+            400, "VALIDATION_ERROR");
+        assertNoSubmission(reporter);
+    }
+
+    @Test
+    @DisplayName("미접수 댓글은 재검증하고 접수 완료 요청은 외부 조회 없이 재응답한다")
+    void revalidatesUncommittedCommentAndReplaysCommittedReceiptWithoutLookups() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID postUuid = postBy(AUTHOR);
+        UUID commentUuid = UUID.randomUUID();
+        String payload = commentBody(commentUuid, "SPAM");
+
+        commentReplies.put(commentUuid, new Reply(503, "{}"));
+        assertError(post(reporter, "retry-comment", payload), 503, "SERVICE_UNAVAILABLE");
+        assertNoSubmission(reporter);
+        commentReplies.put(commentUuid, commentReply(commentUuid, postUuid, AUTHOR, null));
+        Map<String, Object> receipt = success(post(reporter, "retry-comment", payload), 201).read("$.data");
+        assertError(post(reporter, "duplicate-comment", payload), 409, "REPORT_ALREADY_EXISTS");
+        commentReplies.remove(commentUuid);
+        BOARD_AUTHORS.put(postUuid, Optional.empty());
+        int commentCallsBeforeReplay = commentCalls.get();
+        int boardCallsBeforeReplay = BOARD_CALLS.get();
+
+        assertEquals(receipt, success(post(reporter, "retry-comment", payload), 201).read("$.data"));
+        assertError(post(reporter, "retry-comment", commentBody(commentUuid, "ABUSE")), 409, "IDEMPOTENCY_CONFLICT");
+        assertEquals(commentCallsBeforeReplay, commentCalls.get());
+        assertEquals(boardCallsBeforeReplay, BOARD_CALLS.get());
+        assertEquals(1, success(get(ME + "?targetType=COMMENT", reporter), 200).<Integer>read("$.data.totalElements"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM outbox", Integer.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("동시 댓글 신고는 한 건만 저장하고 멱등 키에 따라 접수증 또는 중복 오류를 반환한다")
+    void resolvesConcurrentCommentSubmissionsUsingCommittedReceiptOrDuplicate(boolean sameKey) throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID commentUuid = commentOn(postBy(AUTHOR), AUTHOR, null);
+        String payload = commentBody(commentUuid, "SPAM");
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<HttpResponse<String>> first = executor.submit(
+                () -> concurrentRequest(reporter, "comment-race-a", payload, ready, start));
+            String secondKey = sameKey ? "comment-race-a" : "comment-race-b";
+            Future<HttpResponse<String>> second = executor.submit(
+                () -> concurrentRequest(reporter, secondKey, payload, ready, start));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            HttpResponse<String> firstResult = first.get(20, TimeUnit.SECONDS);
+            HttpResponse<String> secondResult = second.get(20, TimeUnit.SECONDS);
+            if (sameKey) {
+                assertEquals(success(firstResult, 201).<Map<String, Object>>read("$.data"),
+                    success(secondResult, 201).<Map<String, Object>>read("$.data"));
+            } else {
+                assertEquals(List.of(201, 409), Stream.of(firstResult, secondResult)
+                    .map(HttpResponse::statusCode).sorted().toList());
+                assertError(firstResult.statusCode() == 409 ? firstResult : secondResult,
+                    409, "REPORT_ALREADY_EXISTS");
+            }
+            assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM report WHERE reporter_uuid = ?",
+                Integer.class, reporter.toString()));
+            assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM report_submission_key WHERE reporter_uuid = ?",
+                Integer.class, reporter.toString()));
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("댓글 신고 사유 저장이 실패하면 신고와 멱등 키를 롤백한다")
+    void rollsBackCommentReportAndKeyWhenReasonPersistenceFails() throws Exception {
+        UUID reporter = UUID.randomUUID();
+        UUID commentUuid = commentOn(postBy(AUTHOR), AUTHOR, null);
+        int picks = db.queryForObject("SELECT COUNT(*) FROM report_reason_pick", Integer.class);
+        fixtureDb.execute("""
+            CREATE TRIGGER fixture_comment_failure BEFORE INSERT ON report_reason_pick
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture_failure'
+            """);
+        try {
+            assertError(post(reporter, "comment-rollback", commentBody(commentUuid, "SPAM")),
+                500, "INTERNAL_SERVER_ERROR");
+        } finally {
+            fixtureDb.execute("DROP TRIGGER fixture_comment_failure");
+        }
+        assertNoSubmission(reporter);
+        assertEquals(picks, db.queryForObject("SELECT COUNT(*) FROM report_reason_pick", Integer.class));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM outbox", Integer.class));
+    }
+
+    private UUID commentOn(UUID postUuid, UUID authorUuid, UUID parentUuid) {
+        UUID commentUuid = UUID.randomUUID();
+        commentReplies.put(commentUuid, commentReply(commentUuid, postUuid, authorUuid, parentUuid));
+        return commentUuid;
+    }
+
+    private static Reply commentReply(UUID commentUuid, UUID postUuid, UUID authorUuid, UUID parentUuid) {
+        String parent = parentUuid == null ? "null" : "\"" + parentUuid + "\"";
+        return new Reply(200, """
+            {"data":{"commentUuid":"%s","postUuid":"%s","authorUuid":"%s","parentCommentUuid":%s,"deleted":false}}
+            """.formatted(commentUuid, postUuid, authorUuid, parent));
+    }
+
+    private static String commentBody(UUID commentUuid, String reason) {
+        return """
+            {"targetType":"COMMENT","targetId":"%s","reasonCode":"%s","content":"상세"}
+            """.formatted(commentUuid, reason);
+    }
+
+    @Test
     void acceptsConcurrentMemberReportsOnlyOnce() throws Exception {
         var account = UUID.randomUUID();
         var target = member(MemberStatus.ACTIVE);
@@ -1045,8 +1302,8 @@ class ReportHttpIntegrationTest {
         var start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var first = executor.submit(() -> concurrentMemberRequest(account, "member-race-a", body, ready, start));
-            var second = executor.submit(() -> concurrentMemberRequest(account, "member-race-b", body, ready, start));
+            var first = executor.submit(() -> concurrentRequest(account, "member-race-a", body, ready, start));
+            var second = executor.submit(() -> concurrentRequest(account, "member-race-b", body, ready, start));
             assertTrue(ready.await(10, TimeUnit.SECONDS));
             start.countDown();
             var results = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
@@ -1061,7 +1318,7 @@ class ReportHttpIntegrationTest {
         }
     }
 
-    private HttpResponse<String> concurrentMemberRequest(UUID account, String key, String body,
+    private HttpResponse<String> concurrentRequest(UUID account, String key, String body,
         CountDownLatch ready, CountDownLatch start) throws Exception {
         ready.countDown();
         assertTrue(start.await(10, TimeUnit.SECONDS));

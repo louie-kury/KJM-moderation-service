@@ -25,6 +25,19 @@ class ReportSchemaStartupIntegrationTest {
         "report|uk_report_post_once|ALTER TABLE report DROP INDEX uk_report_post_once|누락",
         "report|uk_report_post_once|ALTER TABLE report DROP INDEX uk_report_post_once, "
             + "ADD INDEX uk_report_post_once (reporter_uuid, reported_post_uuid)|고유성 누락",
+        "report|uk_report_comment_once|ALTER TABLE report DROP INDEX uk_report_comment_once|누락",
+        "report|uk_report_comment_once|ALTER TABLE report DROP INDEX uk_report_comment_once, "
+            + "ADD UNIQUE INDEX uk_report_comment_once (reported_comment_uuid, reporter_uuid)|복합 키 불일치",
+        "report|reported_comment_uuid|ALTER TABLE report MODIFY COLUMN reported_comment_uuid CHAR(36) "
+            + "GENERATED ALWAYS AS (CASE WHEN target_type = 'POST' THEN target_uuid END) STORED|생성식 불일치",
+        "report|reported_comment_uuid|ALTER TABLE report DROP INDEX uk_report_comment_once, "
+            + "DROP COLUMN reported_comment_uuid, ADD COLUMN reported_comment_uuid CHAR(36) "
+            + "GENERATED ALWAYS AS (CASE WHEN target_type = 'COMMENT' THEN target_uuid END) VIRTUAL, "
+            + "ADD UNIQUE INDEX uk_report_comment_once (reporter_uuid, reported_comment_uuid)|STORED 아님",
+        "report|chk_report_comment_context|ALTER TABLE report DROP CHECK chk_report_comment_context|누락",
+        "report|chk_report_comment_context|ALTER TABLE report ALTER CHECK chk_report_comment_context NOT ENFORCED|미적용",
+        "report|chk_report_comment_context|ALTER TABLE report DROP CHECK chk_report_comment_context, "
+            + "ADD CONSTRAINT chk_report_comment_context CHECK (target_type <> 'COMMENT' OR target_uuid IS NOT NULL)|조건 불일치",
         "report|uk_report_member_once|ALTER TABLE report DROP INDEX uk_report_member_once|누락",
         "report|uk_report_member_once|ALTER TABLE report DROP INDEX uk_report_member_once, "
             + "ADD UNIQUE INDEX uk_report_member_once (reporter_uuid, member_context_key, reported_member_uuid)|복합 키 불일치",

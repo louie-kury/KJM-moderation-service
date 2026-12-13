@@ -73,13 +73,15 @@ EUREKA_CLIENT_ENABLED=false SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 
 ## MySQL 준비와 검증
 
-**새 격리 DB.** 팀 저장소에서 배포에 사용할 SQL 리비전을 확인합니다. `svc_moderation`에 `utf8mb4`와 `utf8mb4_0900_ai_ci`를 지정하고, `deploy-db/mysql/init/01_write.sql`과 `03_seed.sql`의 신고 스키마 구간을 차례로 실행합니다. 신고 스키마가 아직 V1이면 아래의 게시글 신고용 업그레이드 절차에 이어 #31 변경을 검증합니다. [팀 DB SQL 저장소](https://github.com/louie-kury/docker-compose)
+**새 격리 DB.** 팀 저장소에서 배포에 사용할 SQL 리비전을 확인합니다. `svc_moderation`에 `utf8mb4`와 `utf8mb4_0900_ai_ci`를 지정하고, `deploy-db/mysql/init/01_write.sql`과 `03_seed.sql`의 신고 스키마 구간을 차례로 실행합니다. 신고 스키마가 아직 V1이면 아래 게시글 신고용 업그레이드를 먼저 적용한 뒤 신고 스키마 적용 순서를 따릅니다. [팀 DB SQL 저장소](https://github.com/louie-kury/docker-compose)
 
 **기존 V1 팀 DB.** DB 담당자가 백업을 확보하고 신고 쓰기를 중지한 뒤, `deploy-db/mysql/migrations/moderation_post_report_upgrade.sql`을 첫 오류에서 멈추는 MySQL 배치 모드로 한 번 적용합니다. 기존 신고·사유 연결과 사유 상태의 보존을 확인합니다.
 
-**#31 개발 배포 전 확인.** `dev` 머지는 개발 서버 자동 배포를 시작합니다. 머지 전에 DB 담당자와 [사용자 신고 SQL 검토안](docs/sql/member-report-upgrade.sql)을 검토하고, 격리 DB에서 기존 신고·사유 연결의 보존과 새 제약 적용을 확인합니다. 개발 DB에서는 배포 대상 스키마의 적용 결과를 확인합니다. 후보 SQL은 앱이 실행하는 마이그레이션과 독립된 파일입니다.
+**신고 스키마 적용 순서.** 새 격리 DB와 배포 대상 DB에서 게시글 신고용 스키마를 먼저 확인합니다. 이후 [#31 사용자 신고 SQL 검토안](docs/sql/member-report-upgrade.sql), [#38 댓글 신고 SQL 검토안](docs/sql/comment-report-upgrade.sql) 순서로 준비합니다. 이미 적용된 단계는 실제 스키마와 사유 시드를 대조한 뒤 건너뜁니다. 적용 중 오류가 나면 중단하고 반영 상태를 확인합니다. #38 적용 전 기존 댓글 신고에 원글 UUID가 빠졌거나 신고자·댓글 UUID가 중복된 경우 DB 담당자가 확인합니다.
 
-앱을 기동하기 전에 `SHOW CREATE TABLE`로 `report.reporter_type`의 NULL 허용, `context_post_uuid`와 생성 열 정의, `report.uk_report_post_once`, `report.uk_report_member_once`, `report_reason_pick.uk_pick_report`, `report_submission_key.PRIMARY`의 정의를 확인합니다. 기본 POST 사유와 공통 MEMBER 사유도 확인합니다. 앱은 기동 시 위 네 키의 이름, 고유 제약, 컬럼 순서를 확인하고 키가 없거나 정의가 다르면 기동을 중단합니다.
+**개발 배포 전 확인.** `dev` 머지는 개발 서버 자동 배포를 시작합니다. 머지 전에 DB 담당자와 두 SQL을 검토하고, 격리 DB에서 기존 신고·사유 연결의 보존과 새 제약 적용을 확인합니다. 개발 DB에서는 적용된 스키마와 사유 시드를 확인합니다. 앱은 검토용 SQL을 자동 실행하지 않습니다.
+
+앱을 기동하기 전에 `SHOW CREATE TABLE`로 `report.reporter_type`의 NULL 허용, `context_post_uuid`, 게시글·회원·댓글 중복 방지 키(`uk_report_post_once`, `uk_report_member_once`, `uk_report_comment_once`), `report_reason_pick.uk_pick_report`, `report_submission_key.PRIMARY`를 확인합니다. `reported_comment_uuid`는 `COMMENT`일 때만 대상 UUID를 담는 STORED 생성 열이어야 하며, `chk_report_comment_context`는 댓글 신고의 `context_post_uuid`가 NULL이 되지 않도록 적용돼 있어야 합니다. 기본 POST·MEMBER·COMMENT 사유를 확인합니다. 필수 키나 댓글 생성 열·CHECK가 누락되거나 정의가 다르면 앱이 기동을 중단합니다.
 
 **로컬 Docker MySQL을 포함한 테스트(PowerShell 7).** 테스트 전용 인스턴스의 `127.0.0.1` 공개 포트와 `root` 비밀번호를 입력합니다. 각 통합 테스트는 고유한 임시 스키마에 테스트용 SQL을 적용하고 끝나면 삭제합니다. [테스트 스키마](src/test/resources/db/moderation-test-schema.sql)
 

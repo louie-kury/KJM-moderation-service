@@ -5,8 +5,6 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ReadPostReports {
-    List<Reason> activeReasons();
-
     List<Reason> activeReasons(String targetType);
 
     Page history(UUID reporter, int page, int size, String status, String targetType);

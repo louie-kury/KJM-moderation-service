@@ -4,13 +4,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
+import lombok.AccessLevel;
+import lombok.Getter;
 
+@Getter
 final class ReportHistoryPage {
     private final List<Entry> content;
     private final int page;
     private final int size;
     private final long totalElements;
     private final long totalPages;
+    @Getter(AccessLevel.NONE)
     private final boolean hasNext;
 
     ReportHistoryPage(List<Entry> content, int page, int size, long totalElements, long totalPages, boolean hasNext) {
@@ -22,33 +26,14 @@ final class ReportHistoryPage {
         this.hasNext = hasNext;
     }
 
-    public List<Entry> getContent() {
-        return content;
-    }
-
-    public int getPage() {
-        return page;
-    }
-
-    public int getSize() {
-        return size;
-    }
-
-    public long getTotalElements() {
-        return totalElements;
-    }
-
-    public long getTotalPages() {
-        return totalPages;
-    }
-
     public boolean getHasNext() {
         return hasNext;
     }
 
-    @Schema(oneOf = {PostEntry.class, MemberEntry.class})
-    sealed interface Entry permits PostEntry, MemberEntry {}
+    @Schema(oneOf = {PostEntry.class, CommentEntry.class, MemberEntry.class})
+    sealed interface Entry permits PostEntry, ContextEntry {}
 
+    @Getter
     static final class PostEntry implements Entry {
         private final String reportId;
         @Schema(allowableValues = "POST")
@@ -76,51 +61,40 @@ final class ReportHistoryPage {
             this.status = status;
             this.receivedAt = receivedAt;
         }
+    }
 
-        public String getReportId() {
-            return reportId;
+    static final class MemberEntry extends ContextEntry {
+        MemberEntry(String reportId, String targetType, String targetId, boolean targetDeleted,
+                    String postUuid, String reasonCode, String reasonName,
+                    String content, String status, Instant receivedAt) {
+            super(reportId, targetType, targetId, targetDeleted, postUuid, reasonCode, reasonName, content, status,
+                receivedAt);
         }
 
+        @Override
+        @Schema(allowableValues = "MEMBER")
         public String getTargetType() {
-            return targetType;
-        }
-
-        public String getTargetId() {
-            return targetId;
-        }
-
-        public boolean isTargetDeleted() {
-            return targetDeleted;
-        }
-
-        public String getContextPostId() {
-            return contextPostId;
-        }
-
-        public String getReasonCode() {
-            return reasonCode;
-        }
-
-        public String getReasonName() {
-            return reasonName;
-        }
-
-        public String getContent() {
-            return content;
-        }
-
-        public String getStatus() {
-            return status;
-        }
-
-        public Instant getReceivedAt() {
-            return receivedAt;
+            return super.getTargetType();
         }
     }
 
-    static final class MemberEntry implements Entry {
+    static final class CommentEntry extends ContextEntry {
+        CommentEntry(String reportId, String targetId, boolean targetDeleted, String postUuid,
+                     String reasonCode, String reasonName, String content, String status, Instant receivedAt) {
+            super(reportId, "COMMENT", targetId, targetDeleted, postUuid, reasonCode, reasonName, content, status,
+                receivedAt);
+        }
+
+        @Override
+        @Schema(allowableValues = "COMMENT")
+        public String getTargetType() {
+            return super.getTargetType();
+        }
+    }
+
+    @Getter
+    static abstract sealed class ContextEntry implements Entry permits CommentEntry, MemberEntry {
         private final String reportId;
-        @Schema(allowableValues = "MEMBER")
         private final String targetType;
         private final String targetId;
         private final boolean targetDeleted;
@@ -133,8 +107,8 @@ final class ReportHistoryPage {
         private final String status;
         private final Instant receivedAt;
 
-        MemberEntry(String reportId, String targetType, String targetId, boolean targetDeleted,
-                  String postUuid, String reasonCode, String reasonName,
+        ContextEntry(String reportId, String targetType, String targetId, boolean targetDeleted,
+                     String postUuid, String reasonCode, String reasonName,
                   String content, String status, Instant receivedAt) {
             this.reportId = reportId;
             this.targetType = targetType;
@@ -146,46 +120,6 @@ final class ReportHistoryPage {
             this.content = content;
             this.status = status;
             this.receivedAt = receivedAt;
-        }
-
-        public String getReportId() {
-            return reportId;
-        }
-
-        public String getTargetType() {
-            return targetType;
-        }
-
-        public String getTargetId() {
-            return targetId;
-        }
-
-        public boolean isTargetDeleted() {
-            return targetDeleted;
-        }
-
-        public String getPostUuid() {
-            return postUuid;
-        }
-
-        public String getReasonCode() {
-            return reasonCode;
-        }
-
-        public String getReasonName() {
-            return reasonName;
-        }
-
-        public String getContent() {
-            return content;
-        }
-
-        public String getStatus() {
-            return status;
-        }
-
-        public Instant getReceivedAt() {
-            return receivedAt;
         }
     }
 }

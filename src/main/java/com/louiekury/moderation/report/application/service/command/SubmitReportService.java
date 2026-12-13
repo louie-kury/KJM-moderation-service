@@ -3,6 +3,8 @@ package com.louiekury.moderation.report.application.service.command;
 import com.louiekury.moderation.report.application.port.in.ReportReceipt;
 import com.louiekury.moderation.report.application.port.in.SubmitPostReport;
 import com.louiekury.moderation.report.application.port.in.dto.SubmitReportRequestDto;
+import com.louiekury.moderation.report.application.port.out.CommentReportTargetLookup;
+import com.louiekury.moderation.report.application.port.out.CommentReportTargetLookup.CommentTarget;
 import com.louiekury.moderation.report.application.port.out.MemberReportTargetLookup;
 import com.louiekury.moderation.report.application.port.out.MemberReportTargetLookup.MemberStatus;
 import com.louiekury.moderation.report.application.port.out.PostAuthorLookup;
@@ -21,14 +23,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SubmitReportService implements SubmitPostReport {
     private final PostAuthorLookup posts;
     private final MemberReportTargetLookup members;
+    private final CommentReportTargetLookup comments;
     private final PostReportQuery queries;
     private final PostReportStore reports;
     private final TransactionTemplate transactions;
 
     public SubmitReportService(PostAuthorLookup posts, MemberReportTargetLookup members,
-                               PostReportQuery queries, PostReportStore reports, TransactionTemplate transactions) {
+                               CommentReportTargetLookup comments, PostReportQuery queries,
+                               PostReportStore reports, TransactionTemplate transactions) {
         this.posts = posts;
         this.members = members;
+        this.comments = comments;
         this.queries = queries;
         this.reports = reports;
         this.transactions = transactions;
@@ -36,22 +41,24 @@ public class SubmitReportService implements SubmitPostReport {
 
     @Override
     public ReportReceipt submit(SubmitReportRequestDto request) {
-        return submit(new Submission(request.reporter(), request.targetId(), request.postUuid(),
-            request.reasonCode(), request.content(), request.key(), request.targetType().name()));
+        return submit(new Submission(request.getReporter(), request.getTargetId(), request.getPostUuid(),
+            request.getReasonCode(), request.getContent(), request.getKey(), request.getTargetType().name()));
     }
 
     private ReportReceipt submit(Submission submission) {
         boolean memberReport = "MEMBER".equals(submission.targetType());
+        boolean commentReport = "COMMENT".equals(submission.targetType());
         if (submission.reporter() == null || submission.targetId() == null
+                || (commentReport && submission.postUuid() != null)
                 || !isValidText(submission.key()) || !isValidContent(submission.content())) {
             throw new ReportException(Failure.VALIDATION_ERROR);
         }
         if (!isValidText(submission.reasonCode())) {
             throw memberReport
                 ? new ReportException(Failure.INVALID_REPORT_REASON, "사용할 수 없는 사용자 신고 사유입니다.")
-                : new ReportException(Failure.INVALID_REPORT_REASON);
+                : commentReport ? invalidCommentReason() : new ReportException(Failure.INVALID_REPORT_REASON);
         }
-        var receipt = reports.replay(submission);
+        Optional<ReportReceipt> receipt = reports.replay(submission);
         if (receipt.isPresent()) {
             return receipt.get();
         }
@@ -59,19 +66,47 @@ public class SubmitReportService implements SubmitPostReport {
             if (memberReport) {
                 verifyMemberTarget(submission);
             }
-            if (reports.alreadyReported(submission)) {
+            Submission verifiedSubmission = commentReport ? verifyCommentTarget(submission) : submission;
+            if (reports.alreadyReported(verifiedSubmission)) {
                 throw memberReport
                     ? new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 접수한 사용자 신고입니다.")
-                    : new ReportException(Failure.REPORT_ALREADY_EXISTS);
+                    : commentReport
+                        ? new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 댓글입니다.")
+                        : new ReportException(Failure.REPORT_ALREADY_EXISTS);
             }
-            if (!memberReport && submission.reporter().equals(findAuthor(submission.targetId()))) {
+            if (!memberReport && !commentReport && submission.reporter().equals(findAuthor(submission.targetId()))) {
                 throw new ReportException(Failure.SELF_REPORT_NOT_ALLOWED);
             }
-            return transactions.execute(transaction -> reports.insert(submission));
+            return transactions.execute(transaction -> reports.insert(verifiedSubmission));
         } catch (ReportException failure) {
             // Another request with this key may have committed during target verification.
             return reports.replay(submission).orElseThrow(() -> failure);
         }
+    }
+
+    private Submission verifyCommentTarget(Submission submission) {
+        if (queries.activeReasons("COMMENT").stream().noneMatch(reason -> reason.reasonCode().equals(submission.reasonCode()))) {
+            throw invalidCommentReason();
+        }
+
+        Optional<CommentTarget> comment;
+        try {
+            comment = comments.findComment(submission.targetId());
+        } catch (IllegalStateException unavailable) {
+            throw new ReportException(Failure.SERVICE_UNAVAILABLE, "댓글을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+        }
+        CommentTarget commentTarget = comment.orElseThrow(
+            () -> new ReportException(Failure.NOT_FOUND, "댓글을 찾을 수 없습니다."));
+        if (submission.reporter().equals(commentTarget.getAuthorUuid())) {
+            throw new ReportException(Failure.SELF_REPORT_NOT_ALLOWED, "본인의 댓글은 신고할 수 없습니다.");
+        }
+        findAuthor(commentTarget.getPostUuid());
+        return new Submission(submission.reporter(), submission.targetId(), commentTarget.getPostUuid(),
+            submission.reasonCode(), submission.content(), submission.key(), submission.targetType());
+    }
+
+    private static ReportException invalidCommentReason() {
+        return new ReportException(Failure.INVALID_REPORT_REASON, "댓글 신고에 사용할 수 없는 사유입니다.");
     }
 
     private void verifyMemberTarget(Submission submission) {

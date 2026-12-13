@@ -42,6 +42,10 @@ public class ReportEntity {
     private String reportedPostUuid;
 
     @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "reported_comment_uuid", length = 36, insertable = false, updatable = false)
+    private String reportedCommentUuid;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "context_post_uuid", length = 36, updatable = false)
     private String contextPostUuid;
 
@@ -68,6 +72,10 @@ public class ReportEntity {
 
     public static ReportEntity submittedPost(UUID reporter, UUID post, String content) {
         return submitted(reporter, post, "POST", null, content);
+    }
+
+    public static ReportEntity submittedComment(UUID reporter, UUID comment, UUID postUuid, String content) {
+        return submitted(reporter, comment, "COMMENT", postUuid, content);
     }
 
     public static ReportEntity submittedMember(UUID reporter, UUID member, UUID postUuid, String content) {

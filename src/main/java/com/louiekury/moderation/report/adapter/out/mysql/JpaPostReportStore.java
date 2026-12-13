@@ -52,6 +52,9 @@ public class JpaPostReportStore implements PostReportStore {
             String context = submission.postUuid() == null ? "" : submission.postUuid().toString();
             return reports.existsByReporterUuidAndReportedMemberUuidAndMemberContextKey(reporter, target, context);
         }
+        if ("COMMENT".equals(submission.targetType())) {
+            return reports.existsByReporterUuidAndReportedCommentUuid(reporter, target);
+        }
         return reports.existsByReporterUuidAndReportedPostUuid(reporter, target);
     }
 
@@ -71,30 +74,41 @@ public class JpaPostReportStore implements PostReportStore {
             .filter(candidate -> candidate.getCode().equals(submission.reasonCode()))
             .orElseThrow(() -> member
                 ? new ReportException(Failure.INVALID_REPORT_REASON, "사용자 신고에 사용할 수 없는 사유입니다.")
-                : new ReportException(Failure.INVALID_REPORT_REASON));
-        ReportEntity report = insertReport(submission, member);
+                : "COMMENT".equals(submission.targetType())
+                    ? new ReportException(Failure.INVALID_REPORT_REASON, "댓글 신고에 사용할 수 없는 사유입니다.")
+                    : new ReportException(Failure.INVALID_REPORT_REASON));
+        ReportEntity report = insertReport(submission);
         picks.save(new ReportReasonPickEntity(report, reason));
         reservation.complete(input, report);
         keys.flush();
         return receipt(report);
     }
 
-    private ReportEntity insertReport(Submission submission, boolean member) {
-        ReportEntity report = member
-            ? ReportEntity.submittedMember(submission.reporter(), submission.targetId(),
-                submission.postUuid(), submission.content())
-            : ReportEntity.submittedPost(submission.reporter(), submission.targetId(), submission.content());
+    private ReportEntity insertReport(Submission submission) {
+        ReportEntity report = switch (submission.targetType()) {
+            case "MEMBER" -> ReportEntity.submittedMember(submission.reporter(), submission.targetId(),
+                submission.postUuid(), submission.content());
+            case "COMMENT" -> ReportEntity.submittedComment(submission.reporter(), submission.targetId(),
+                submission.postUuid(), submission.content());
+            default -> ReportEntity.submittedPost(submission.reporter(), submission.targetId(), submission.content());
+        };
         try {
             return reports.saveAndFlush(report);
         } catch (DataIntegrityViolationException collision) {
             Throwable cause = collision.getMostSpecificCause();
-            String businessKey = member ? "uk_report_member_once" : "uk_report_post_once";
+            String businessKey = switch (submission.targetType()) {
+                case "MEMBER" -> "uk_report_member_once";
+                case "COMMENT" -> "uk_report_comment_once";
+                default -> "uk_report_post_once";
+            };
             if (cause instanceof SQLException sql && sql.getErrorCode() == 1062 && sql.getMessage() != null
                 && (sql.getMessage().endsWith("." + businessKey + "'")
                     || sql.getMessage().endsWith("'" + businessKey + "'"))) {
-                throw member
-                    ? new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 사용자입니다.")
-                    : new ReportException(Failure.REPORT_ALREADY_EXISTS);
+                throw switch (submission.targetType()) {
+                    case "MEMBER" -> new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 사용자입니다.");
+                    case "COMMENT" -> new ReportException(Failure.REPORT_ALREADY_EXISTS, "이미 신고한 댓글입니다.");
+                    default -> new ReportException(Failure.REPORT_ALREADY_EXISTS);
+                };
             }
             throw collision;
         }
@@ -121,6 +135,9 @@ public class JpaPostReportStore implements PostReportStore {
         if ("MEMBER".equals(submission.targetType())) {
             digestValue(digest, submission.targetType());
             digestValue(digest, submission.postUuid() == null ? "" : submission.postUuid().toString());
+        } else if ("COMMENT".equals(submission.targetType())) {
+            // The resolved post UUID is server data and does not belong to the request fingerprint.
+            digestValue(digest, submission.targetType());
         }
         digestValue(digest, submission.targetId().toString());
         digestValue(digest, submission.reasonCode());

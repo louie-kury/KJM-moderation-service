@@ -18,6 +18,8 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -40,21 +42,18 @@ public class ReportController {
     }
 
     @GetMapping("/api/report-reasons")
-    @Operation(summary = "게시글·사용자의 활성 신고 사유 조회")
+    @Operation(summary = "게시글·댓글·사용자의 활성 신고 사유 조회")
     public Data<List<ReasonResponseVo>> reasons(
-            @Parameter(schema = @Schema(allowableValues = {"POST", "MEMBER"})) @RequestParam String targetType) {
-        if ("POST".equals(targetType)) {
-            return new Data<>(ReportVoMapper.reasons(queries.activeReasons()));
-        }
-        if ("MEMBER".equals(targetType)) {
+            @Parameter(schema = @Schema(allowableValues = {"POST", "COMMENT", "MEMBER"})) @RequestParam String targetType) {
+        if ("POST".equals(targetType) || "COMMENT".equals(targetType) || "MEMBER".equals(targetType)) {
             return new Data<>(ReportVoMapper.reasons(queries.activeReasons(targetType)));
         }
-        throw new ReportWebException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_TYPE", "게시글·사용자 신고 사유만 조회할 수 있습니다.");
+        throw new ReportWebException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_TYPE", "게시글·댓글·사용자 신고 사유만 조회할 수 있습니다.");
     }
 
     @PostMapping("/api/reports")
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "게시글·사용자 신고 접수", parameters = @Parameter(name = "Idempotency-Key",
+    @Operation(summary = "게시글·댓글·사용자 신고 접수", parameters = @Parameter(name = "Idempotency-Key",
             in = ParameterIn.HEADER, required = true, schema = @Schema(type = "string"),
             description = "최초 접수 후 24시간 동안 같은 제출에 재사용하는 키"))
     public Data<ReceiptResponseVo> submit(
@@ -69,7 +68,7 @@ public class ReportController {
     }
 
     @GetMapping("/api/reports/me")
-    @Operation(summary = "본인의 게시글·사용자 신고 내역 조회")
+    @Operation(summary = "본인의 게시글·댓글·사용자 신고 내역 조회")
     public Data<ReportHistoryPage> history(
             @Parameter(hidden = true) @RequestAttribute(GatewayAuthentication.VERIFIED_ACCOUNT) UUID account,
             @Parameter(schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
@@ -78,13 +77,15 @@ public class ReportController {
             @RequestParam(defaultValue = "10") int size,
             @Parameter(schema = @Schema(allowableValues = {"RECEIVED", "IN_PROGRESS", "COMPLETED"}))
             @RequestParam(required = false) String status,
-            @Parameter(schema = @Schema(allowableValues = {"POST", "MEMBER"}, defaultValue = "POST")) @RequestParam(required = false) String targetType) {
+            @Parameter(schema = @Schema(allowableValues = {"POST", "COMMENT", "MEMBER"}), description = "생략하면 모든 신고 유형을 조회합니다.")
+            @RequestParam(required = false) String targetType) {
         return new Data<>(ReportVoMapper.history(queries.history(account, page, size, status, targetType)));
     }
 
     public record Data<T>(T data) {}
 
     @Schema(name = "ReportReceipt")
+    @Getter
     public static final class ReceiptResponseVo {
         private final UUID reportId;
         private final Instant receivedAt;
@@ -93,17 +94,10 @@ public class ReportController {
             this.reportId = reportId;
             this.receivedAt = receivedAt;
         }
-
-        public UUID getReportId() {
-            return reportId;
-        }
-
-        public Instant getReceivedAt() {
-            return receivedAt;
-        }
     }
 
     @Schema(name = "Reason")
+    @Getter
     public static final class ReasonResponseVo {
         private final String reasonCode;
         private final String name;
@@ -112,24 +106,17 @@ public class ReportController {
             this.reasonCode = reasonCode;
             this.name = name;
         }
-
-        public String getReasonCode() {
-            return reasonCode;
-        }
-
-        public String getName() {
-            return name;
-        }
     }
 
     @Schema(requiredProperties = {"targetType", "targetId", "reasonCode", "content"})
+    @Getter(AccessLevel.PACKAGE)
     public static final class ReportWrite {
-        @Schema(allowableValues = {"POST", "MEMBER"})
+        @Schema(allowableValues = {"POST", "COMMENT", "MEMBER"})
         @NotNull
         @JsonProperty
         @JsonDeserialize(using = JsonStringDeserializer.class)
         private String targetType;
-        @Schema(format = "uuid", description = "신고 대상 게시글 또는 회원의 UUID")
+        @Schema(format = "uuid", description = "신고 대상 게시글·댓글·대댓글 또는 회원의 UUID")
         @NotNull
         @JsonProperty
         @JsonDeserialize(using = JsonStringDeserializer.class)
@@ -141,14 +128,13 @@ public class ReportController {
         @Schema(minLength = 1, maxLength = 2000, description = "유니코드 코드 포인트 기준 1~2,000자. 공백만 있는 내용은 제출할 수 없습니다.")
         @NotNull
         @JsonProperty
-        @JsonDeserialize(using = JsonStringDeserializer.class)
         private String content;
         @Schema(type = "null", types = "null", description = "기존 필드입니다. 생략하거나 null을 보냅니다.")
         @Null
         @JsonProperty
         @JsonDeserialize(using = JsonStringDeserializer.class)
         private String contextPostId;
-        @Schema(format = "uuid", description = "MEMBER 신고에만 사용하는 근거 게시글 UUID. 근거 게시글이 없거나 POST 신고인 경우 생략합니다.")
+        @Schema(format = "uuid", description = "MEMBER 신고에만 사용하는 근거 게시글 UUID. 근거 게시글이 없거나 POST·COMMENT 신고인 경우 생략합니다.")
         @JsonProperty
         @JsonDeserialize(using = JsonStringDeserializer.class)
         private String postUuid;
@@ -163,30 +149,6 @@ public class ReportController {
             this.content = content;
             this.contextPostId = contextPostId;
             this.postUuid = postUuid;
-        }
-
-        String targetType() {
-            return targetType;
-        }
-
-        String targetId() {
-            return targetId;
-        }
-
-        String reasonCode() {
-            return reasonCode;
-        }
-
-        String content() {
-            return content;
-        }
-
-        String contextPostId() {
-            return contextPostId;
-        }
-
-        String postUuid() {
-            return postUuid;
         }
     }
 }

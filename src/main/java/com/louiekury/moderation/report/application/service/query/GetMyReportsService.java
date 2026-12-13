@@ -13,16 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class GetMyReportsService implements ReadPostReports {
     private static final Set<String> STATUSES = Set.of("RECEIVED", "IN_PROGRESS", "COMPLETED");
-    private static final Set<String> TARGET_TYPES = Set.of("POST", "MEMBER");
+    private static final Set<String> TARGET_TYPES = Set.of("POST", "COMMENT", "MEMBER");
     private final PostReportQuery reports;
 
     public GetMyReportsService(PostReportQuery reports) {
         this.reports = reports;
-    }
-
-    @Override
-    public List<Reason> activeReasons() {
-        return activeReasons("POST");
     }
 
     @Override
@@ -37,10 +32,9 @@ public class GetMyReportsService implements ReadPostReports {
                 || (targetType != null && !TARGET_TYPES.contains(targetType))) {
             throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
         }
-        String selectedType = targetType == null ? "POST" : targetType;
-        long total = reports.count(reporter, status, selectedType);
+        long total = reports.count(reporter, status, targetType);
         long offset = (long) page * size;
-        var entries = reports.history(reporter, status, selectedType, offset, size);
+        List<Entry> entries = reports.history(reporter, status, targetType, offset, size);
         long pages = total == 0 ? 0 : 1 + (total - 1) / size;
         return new Page(entries, page, size, total, pages, (long) page + 1 < pages);
     }

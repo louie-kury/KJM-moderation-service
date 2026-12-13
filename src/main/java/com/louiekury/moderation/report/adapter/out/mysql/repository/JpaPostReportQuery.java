@@ -7,6 +7,7 @@ import static com.louiekury.moderation.report.adapter.out.mysql.entity.QReportRe
 import com.louiekury.moderation.report.application.port.in.ReadPostReports.Entry;
 import com.louiekury.moderation.report.application.port.in.ReadPostReports.Reason;
 import com.louiekury.moderation.report.application.port.out.PostReportQuery;
+import com.querydsl.core.Tuple;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import jakarta.persistence.EntityManager;
@@ -52,22 +53,24 @@ public class JpaPostReportQuery implements PostReportQuery {
                 .orderBy(reportEntity.createdAt.desc(), reportEntity.uuid.desc())
                 .offset(offset).limit(size)
                 .fetch().stream()
-                .map(row -> {
-                    boolean member = MEMBER_TYPES.contains(row.get(reportEntity.targetType));
-                    return new Entry(row.get(reportEntity.uuid), member ? "MEMBER" : "POST",
-                        row.get(reportEntity.targetUuid), false, null, row.get(reportReasonEntity.code),
-                        row.get(reportReasonEntity.name), row.get(reportEntity.content), row.get(reportEntity.status),
-                        row.get(reportEntity.createdAt).toInstant(ZoneOffset.UTC),
-                        member ? row.get(reportEntity.contextPostUuid) : null);
-                })
+                .map(JpaPostReportQuery::toEntry)
                 .toList();
     }
 
+    private static Entry toEntry(Tuple row) {
+        String storedType = row.get(reportEntity.targetType);
+        String targetType = MEMBER_TYPES.contains(storedType) ? "MEMBER" : storedType;
+        return new Entry(row.get(reportEntity.uuid), targetType, row.get(reportEntity.targetUuid), false, null,
+            row.get(reportReasonEntity.code), row.get(reportReasonEntity.name), row.get(reportEntity.content),
+            row.get(reportEntity.status), row.get(reportEntity.createdAt).toInstant(ZoneOffset.UTC),
+            "POST".equals(targetType) ? null : row.get(reportEntity.contextPostUuid));
+    }
+
     private static BooleanExpression ownedReports(UUID reporter, String status, String targetType) {
-        var posts = reportEntity.targetType.eq("POST");
-        var members = reportEntity.targetType.in(MEMBER_TYPES);
-        var visibleTypes = "MEMBER".equals(targetType) ? members : posts;
-        var owned = reportEntity.reporterUuid.eq(reporter.toString()).and(visibleTypes);
+        BooleanExpression visibleTypes = targetType == null
+            ? reportEntity.targetType.in("POST", "COMMENT", "CAREGIVER", "VETERINARIAN")
+            : "MEMBER".equals(targetType) ? reportEntity.targetType.in(MEMBER_TYPES) : reportEntity.targetType.eq(targetType);
+        BooleanExpression owned = reportEntity.reporterUuid.eq(reporter.toString()).and(visibleTypes);
         return status == null ? owned : owned.and(reportEntity.status.eq(status));
     }
 }

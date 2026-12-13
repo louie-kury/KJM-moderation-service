@@ -1,6 +1,6 @@
 # COM-02 신고 정책과 데이터 모델
 
-게시글 신고와 #31 사용자 신고 계약, 후속 단계의 제품 정책을 정리한다. D08은 입력·정렬·조치 등 남은 정책을, D18은 저장소 필드·키·조회 구조를 추적한다. Q16은 신고 흐름과 신고자 보호를, Q06은 타인 자원에 대한 접근 통제를 검증하는 기준이다. [PRD §6.7·6.10·8·12·14](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/prd.md#67-커뮤니티--com) · [사용자 신고 #31](https://github.com/louie-kury/KJM-moderation-service/issues/31)
+게시글·사용자·댓글 신고 계약, 후속 단계의 제품 정책을 정리한다. D08은 입력·정렬·조치 등 남은 정책을, D18은 저장소 필드·키·조회 구조를 추적한다. Q16은 신고 흐름과 신고자 보호를, Q06은 타인 자원에 대한 접근 통제를 검증하는 기준이다. [PRD §6.7·6.10·8·12·14](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/prd.md#67-커뮤니티--com) · [사용자 신고 #31](https://github.com/louie-kury/KJM-moderation-service/issues/31)
 
 ## 제품 정책
 
@@ -15,18 +15,25 @@
 
 | API | 입력과 성공 결과 | 주요 실패 |
 | --- | --- | --- |
-| `GET /api/report-reasons` | `targetType=POST` 또는 `MEMBER`에 해당하는 활성 사유 코드·이름을 200으로 반환한다. | 400 `INVALID_TARGET_TYPE` |
+| `GET /api/report-reasons` | `targetType=POST`, `COMMENT`, `MEMBER`에 해당하는 활성 사유 코드·이름을 200으로 반환한다. | 400 `INVALID_TARGET_TYPE` |
 | `POST /api/reports` | `Content-Type: application/json`, `Idempotency-Key`, `targetType`, `targetId`, `reasonCode`, `content`를 받는다. `POST`는 게시글 UUID를 `targetId`로 받고 `contextPostId` 생략·null을 허용한다. `MEMBER`는 대상 계정 UUID를 `targetId`로 받고 근거 게시글 UUID를 선택 입력 `postUuid`로 받는다. 201 응답에는 `reportId`, `receivedAt`을 담는다. | 400 `INVALID_REPORT_REASON`·`SELF_REPORT_NOT_ALLOWED`·`VALIDATION_ERROR`, 404 `NOT_FOUND`·`MEMBER_NOT_FOUND`·`MEMBER_WITHDRAWN`, 409 `REPORT_ALREADY_EXISTS`·`IDEMPOTENCY_CONFLICT`, 본문이 있는데 Content-Type이 없거나 미지원이면 415 `VALIDATION_ERROR` (`{code,message}`), 외부 조회 장애는 503 `SERVICE_UNAVAILABLE` |
-| `GET /api/reports/me` | 본인의 이력 페이지를 200으로 반환한다. 기본 10개·최대 50개다. 유형 생략 또는 `targetType=POST`는 게시글, `targetType=MEMBER`는 사용자 신고를 조회한다. 상태 조건을 함께 쓸 수 있다. | 잘못된 필터는 400 `VALIDATION_ERROR` |
+| `GET /api/reports/me` | 본인의 이력 페이지를 200으로 반환한다. 기본 10개·최대 50개다. 유형을 생략하면 전체 신고를 조회한다. `targetType=POST|COMMENT|MEMBER`로 한 유형을 선택할 수 있다. 상태 조건을 함께 쓸 수 있다. | 잘못된 필터는 400 `VALIDATION_ERROR` |
 
 - 신고 상태는 API 응답·목록 필터와 DB에서 접수 `RECEIVED`, 검토 중 `IN_PROGRESS`, 처리 완료 `COMPLETED`를 사용한다. 예를 들어 `GET /api/reports/me?status=IN_PROGRESS`는 검토 중인 신고를 조회한다. [본인 신고 내역 요청·응답 예시](https://github.com/louie-kury/louie-kury-document/blob/592a24227817075f0682b953630a97c21279b76c/docs/api/community.md#L577-L614) · [공통 문서 PR #52](https://github.com/louie-kury/louie-kury-document/pull/52)
 - 게시글 신고에서 값이 있는 `contextPostId` 또는 `postUuid`는 400이다. 사용자 신고에서 값이 있는 `contextPostId`는 400이다. 사용자 신고는 대상 Member 프로필의 상태를 확인한다. `postUuid`가 있으면 기존 Board 상세 조회에서 미삭제 게시글과 실제 작성자 일치를 확인한다. Board 상세에서 글을 찾을 수 없으면 기존 404 `NOT_FOUND`를 반환한다.
 - Moderation이 `lb://member-service`의 `GET /api/internal/members/{accountId}/status`를 직접 호출한다. `accountId`는 `targetId`다. 응답 `200`의 `data.status`가 `ACTIVE`일 때만 계속한다. `WITHDRAWN`은 404 `MEMBER_WITHDRAWN`, Member의 404 `errorCode=MEMBER_NOT_FOUND`는 404 `MEMBER_NOT_FOUND`로 반환한다. `SUSPENDED`는 정지 여부를 노출하지 않도록 미존재와 같은 404 `MEMBER_NOT_FOUND`로 처리한다. 회원 유형 검증과 수의사 신고는 V2 범위다.
 - [Member PR #39](https://github.com/louie-kury/KJH-member-service/pull/39)의 서비스 인증에는 `MODERATION_INTERNAL_TOKEN_SECRET`(미정의 시에만 `INTERNAL_JWT_SECRET`)의 UTF-8 원문 바이트로 HS256 서명한 `X-Internal-Token`을 사용한다. `iss`와 `sub`는 `moderation-service`, `aud`는 `member-service`, `scope`는 `member-status:read`다. `iat`와 `exp`를 포함하고 수명은 최대 60초다. 서비스 인증 실패·시간 초과·조회 장애·해석할 수 없는 응답은 저장 없이 503 `SERVICE_UNAVAILABLE`로 처리한다.
-- 초기 사유는 `ABUSE`·`SEXUAL_CONTENT`·`SPAM`·`PERSONAL_INFORMATION`·`OTHER`다. 접수 시 `POST` 또는 공통 `MEMBER` 사유가 활성인지 확인한다. 본문은 원문을 보존하며 공백 단독 및 유니코드 코드 포인트 2,000개 초과 입력을 거부한다.
+- 초기 사유는 `ABUSE`·`SEXUAL_CONTENT`·`SPAM`·`PERSONAL_INFORMATION`·`OTHER`다. 접수 시 `POST`·`COMMENT` 또는 공통 `MEMBER` 사유가 활성인지 확인한다. 본문은 원문을 보존하며 공백 단독 및 유니코드 코드 포인트 2,000개 초과 입력을 거부한다.
 - 내역과 전체 건수는 같은 신고자·유형·상태 조건을 적용하고, 접수일·공개 신고 ID 내림차순으로 정렬한다. `POST` 내역은 기존 `contextPostId: null`을 유지한다. `MEMBER` 내역은 근거 게시글을 저장한 경우 `postUuid`를 반환하며, 근거 게시글이 없으면 필드를 생략한다. 실제 삭제를 판정하는 조회 계약이 연결되기 전에는 `targetDeleted`가 false이며 이는 삭제 미확인을 뜻한다. 대상 및 근거 게시글 상태가 바뀌어도 내역과 저장한 맥락은 신고 DB에 남는다.
 - 같은 사용자·메서드·경로에서 `report.created_at`과 접수증 `receivedAt`을 기준으로 24시간 미만이면 같은 키·같은 입력에 최초 접수증을 반환한다. 이 기간에 같은 키의 입력을 바꾸면 409 `IDEMPOTENCY_CONFLICT`다. 재전송은 기한을 연장하지 않는다. 업무상 같은 신고는 기한이나 키 변경과 무관하게 409 `REPORT_ALREADY_EXISTS`다. 게시글 신고는 기존 게시글 UUID·사유 코드·원문 본문으로 입력을 비교하며, 사용자 신고는 유형·대상 계정·선택 근거 게시글·사유 코드·원문 본문으로 비교한다. 성공 응답은 접수증 본문을 반환한다.
 - 완료된 동일 요청은 대상 탈퇴·글 삭제·조회 장애 이후에도 Member·Board 재조회 없이 최초 201과 같은 접수증을 반환한다. 미저장 요청을 같은 키로 재시도하면 대상 상태를 다시 확인한다. 사용자 신고는 대상 유형 `CAREGIVER`, 상태 `RECEIVED`로 저장한다. `context_post_uuid`는 근거 글을 생략하면 NULL이다. 신고·활성 사유 연결·멱등 결과는 한 트랜잭션으로 저장한다. 신규 접수와 재전송 모두 outbox 적재와 Kafka 발행은 없다.
+
+## 댓글·대댓글 신고 (#38)
+
+- `POST /api/reports`의 `targetType=COMMENT`는 `targetId`로 댓글 또는 대댓글 UUID를 받는다. 값이 있는 `postUuid`와 `contextPostId`는 400이다. Comment의 `GET /api/comments/{commentUuid}`에서 실제 작성자와 원글을 확인한다. 자기 댓글·대댓글 신고는 400이다. 살아 있는 대댓글은 부모가 삭제되어도 Comment에서 조회 가능하다.
+- Comment의 기본 내부 주소는 팀 Compose의 서비스 이름과 포트를 사용한 `http://comment-service:8080`이다. 원글 접근은 Board 조회 계약을 따른다. 댓글·원글이 없거나 조회에서 접근 불가가 확인되면 404, 조회 장애나 해석할 수 없는 응답은 503이다. 완료된 동일 요청은 Comment·Board 재조회 없이 같은 접수증을 반환한다.
+- `report.target_uuid`는 댓글 UUID, `context_post_uuid`는 서버에서 확인한 원글 UUID다. 신고자·댓글 UUID 유일 키로 동시 중복을 막는다. [댓글 신고 SQL 검토안](sql/comment-report-upgrade.sql)은 #31 스키마 적용을 전제로 하며, 기존 댓글 행의 원글 맥락 누락이나 중복은 담당자가 먼저 확인한다. 신규 접수·재전송의 Kafka 발행과 Outbox 적재는 0건이다.
+- `GET /api/reports/me`의 혼합 목록은 신고 행의 `targetType`으로 유형을 구분한다. `COMMENT` 항목의 `postUuid`에는 저장한 원글 UUID가 들어간다. 내역은 원본 서비스를 조회하지 않는다. 댓글·게시글·계정의 보존·삭제·숨김과 조치 정책은 각 소유 서비스가 결정한다. 명시적 삭제 표시는 별도 계약 범위다.
 
 ## 원본 ERD가 보장하는 제약
 

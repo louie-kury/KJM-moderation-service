@@ -12,13 +12,18 @@ final class ReportVoMapper {
     private ReportVoMapper() {}
 
     static SubmitReportRequestDto toSubmitRequest(UUID reporter, ReportController.ReportWrite body, String key) {
-        boolean member = "MEMBER".equals(body.targetType());
-        if (body.contextPostId() != null || (!member && (!"POST".equals(body.targetType()) || body.postUuid() != null))) {
+        TargetType targetType = switch (body.getTargetType() == null ? "" : body.getTargetType()) {
+            case "POST" -> TargetType.POST;
+            case "COMMENT" -> TargetType.COMMENT;
+            case "MEMBER" -> TargetType.MEMBER;
+            default -> throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
+        };
+        if (body.getContextPostId() != null || (targetType != TargetType.MEMBER && body.getPostUuid() != null)) {
             throw new ReportException(ReportException.Failure.VALIDATION_ERROR);
         }
-        return new SubmitReportRequestDto(reporter, uuid(body.targetId()),
-            body.postUuid() == null ? null : uuid(body.postUuid()), body.reasonCode(), body.content(), key,
-            member ? TargetType.MEMBER : TargetType.POST);
+        return new SubmitReportRequestDto(reporter, uuid(body.getTargetId()),
+            body.getPostUuid() == null ? null : uuid(body.getPostUuid()), body.getReasonCode(), body.getContent(), key,
+            targetType);
     }
 
     static ReportController.ReceiptResponseVo receipt(ReportReceipt source) {
@@ -41,6 +46,11 @@ final class ReportVoMapper {
             return new ReportHistoryPage.MemberEntry(entry.reportId(), entry.targetType(), entry.targetId(),
                 entry.targetDeleted(), entry.postUuid(), entry.reasonCode(), entry.reasonName(), entry.content(),
                 entry.status(), entry.receivedAt());
+        }
+        if ("COMMENT".equals(entry.targetType())) {
+            return new ReportHistoryPage.CommentEntry(entry.reportId(), entry.targetId(), entry.targetDeleted(),
+                entry.postUuid(), entry.reasonCode(), entry.reasonName(), entry.content(), entry.status(),
+                entry.receivedAt());
         }
         return new ReportHistoryPage.PostEntry(entry.reportId(), entry.targetType(), entry.targetId(),
             entry.targetDeleted(), entry.contextPostId(), entry.reasonCode(), entry.reasonName(), entry.content(),

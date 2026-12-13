@@ -1,7 +1,9 @@
 package com.louiekury.moderation.report.application.port.in.dto;
 
 import java.util.UUID;
+import lombok.Getter;
 
+@Getter
 public final class SubmitReportRequestDto {
     private final UUID reporter;
     private final UUID targetId;
@@ -22,33 +24,5 @@ public final class SubmitReportRequestDto {
         this.targetType = targetType;
     }
 
-    public UUID reporter() {
-        return reporter;
-    }
-
-    public UUID targetId() {
-        return targetId;
-    }
-
-    public UUID postUuid() {
-        return postUuid;
-    }
-
-    public String reasonCode() {
-        return reasonCode;
-    }
-
-    public String content() {
-        return content;
-    }
-
-    public String key() {
-        return key;
-    }
-
-    public TargetType targetType() {
-        return targetType;
-    }
-
-    public enum TargetType { POST, MEMBER }
+    public enum TargetType { POST, COMMENT, MEMBER }
 }
